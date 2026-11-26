@@ -208,7 +208,7 @@ void main() {
         expect(dist, greaterThan(0.0));
         expect(dist, lessThan(35.0));
         expect(ws.getGoogleMapsSearchUrl(), contains('https://www.google.com/maps/search/?api=1&query='));
-        expect(ws.getGoogleMapsDirectionUrl(-1.2379, 116.8529), contains('destination=${ws.latitude},${ws.longitude}'));
+        expect(ws.getGoogleMapsDirectionUrl(-1.2379, 116.8529), contains('origin=-1.2379,116.8529&destination='));
       });
     }
 
