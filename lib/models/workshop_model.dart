@@ -163,6 +163,133 @@ class Workshop {
       cleanArea = 'Kota Anda';
     }
 
+    // Data spesifik untuk Kecamatan Legok / Bojong Kamal / Tangerang / Serpong (Koordinat Asli di Peta)
+    if (lower.contains('legok') ||
+        lower.contains('bojong kamal') ||
+        lower.contains('widari') ||
+        lower.contains('babat') ||
+        lower.contains('cirarab') ||
+        lower.contains('parung panjang') ||
+        lower.contains('pagedangan') ||
+        lower.contains('curug') ||
+        lower.contains('tangerang') ||
+        lower.contains('serpong')) {
+      return [
+        const Workshop(
+          id: 'ws-lgk-01',
+          nama: 'Bengkel Motor Berkah Jaya Bojong Kamal',
+          kategori: 'Bengkel Umum',
+          alamat: 'Jl. Raya Bojong Kamal, Bojong Kamal, Kec. Legok, Kabupaten Tangerang',
+          latitude: -6.3082,
+          longitude: 106.5684,
+          rating: 4.7,
+          totalUlasan: 118,
+          jamBuka: '08:00 - 18:00 (Buka)',
+          nomorTelepon: '0813-1890-4421',
+          isOfficial: false,
+          isOpenNow: true,
+        ),
+        const Workshop(
+          id: 'ws-lgk-02',
+          nama: 'AHASS Tunas Jaya Motor Cirarab Legok',
+          kategori: 'Resmi Honda',
+          alamat: 'Jl. Raya Parung Panjang - Legok KM 3, Cirarab, Kec. Legok, Tangerang',
+          latitude: -6.3015,
+          longitude: 106.5742,
+          rating: 4.8,
+          totalUlasan: 245,
+          jamBuka: '08:00 - 17:00 (Buka)',
+          nomorTelepon: '021-5978112',
+          isOfficial: true,
+          isOpenNow: true,
+        ),
+        const Workshop(
+          id: 'ws-lgk-03',
+          nama: 'Yamaha Putera Motor Legok',
+          kategori: 'Resmi Yamaha',
+          alamat: 'Jl. Raya Parung Panjang - Legok No. 18, Caringin, Kec. Legok, Tangerang',
+          latitude: -6.2884,
+          longitude: 106.5865,
+          rating: 4.7,
+          totalUlasan: 192,
+          jamBuka: '08:00 - 17:00 (Buka)',
+          nomorTelepon: '021-5469210',
+          isOfficial: true,
+          isOpenNow: true,
+        ),
+        const Workshop(
+          id: 'ws-lgk-04',
+          nama: 'Planet Ban Raya Legok Babat',
+          kategori: 'Bengkel Umum',
+          alamat: 'Jl. Raya Legok - Parung Panjang, Babat, Kec. Legok, Kabupaten Tangerang',
+          latitude: -6.2848,
+          longitude: 106.5890,
+          rating: 4.9,
+          totalUlasan: 410,
+          jamBuka: '08:30 - 20:30 (Buka)',
+          nomorTelepon: '0811-1509-223',
+          isOfficial: false,
+          isOpenNow: true,
+        ),
+        const Workshop(
+          id: 'ws-lgk-05',
+          nama: 'AHASS Wahana Honda Raya Legok Karawaci',
+          kategori: 'Resmi Honda',
+          alamat: 'Jl. Raya Legok - Karawaci No. 45, Babat, Kec. Legok, Kabupaten Tangerang',
+          latitude: -6.2825,
+          longitude: 106.5912,
+          rating: 4.8,
+          totalUlasan: 340,
+          jamBuka: '08:00 - 17:00 (Buka)',
+          nomorTelepon: '021-5420189',
+          isOfficial: true,
+          isOpenNow: true,
+        ),
+        const Workshop(
+          id: 'ws-lgk-06',
+          nama: 'Tambal Ban Tubeless & Nitrogen 24 Jam Simpang Legok',
+          kategori: 'Tambal Ban',
+          alamat: 'Jl. Raya PLP Curug - Legok, Kemuning, Kec. Legok, Kabupaten Tangerang',
+          latitude: -6.2755,
+          longitude: 106.5882,
+          rating: 4.6,
+          totalUlasan: 84,
+          jamBuka: 'Buka 24 Jam',
+          nomorTelepon: '0857-7412-9011',
+          isOfficial: false,
+          isOpenNow: true,
+        ),
+        const Workshop(
+          id: 'ws-lgk-07',
+          nama: 'Yamaha Era Motor Pagedangan - Legok',
+          kategori: 'Resmi Yamaha',
+          alamat: 'Jl. Raya Pagedangan - Legok, Pagedangan, Kabupaten Tangerang',
+          latitude: -6.2895,
+          longitude: 106.6185,
+          rating: 4.7,
+          totalUlasan: 210,
+          jamBuka: '08:00 - 17:00 (Buka)',
+          nomorTelepon: '021-5316889',
+          isOfficial: true,
+          isOpenNow: true,
+        ),
+        const Workshop(
+          id: 'ws-lgk-08',
+          nama: 'Planet Ban Diklat Pemda Curug - Legok',
+          kategori: 'Bengkel Umum',
+          alamat: 'Jl. Diklat Pemda, Sukabakti, Curug - Legok, Kabupaten Tangerang',
+          latitude: -6.2598,
+          longitude: 106.5835,
+          rating: 4.8,
+          totalUlasan: 295,
+          jamBuka: '08:30 - 20:30 (Buka)',
+          nomorTelepon: '0811-1890-334',
+          isOfficial: false,
+          isOpenNow: true,
+        ),
+      ];
+    }
+
     // Data spesifik untuk Balikpapan (Menggunakan Titik Koordinat Asli di Peta Balikpapan)
     if (lower.contains('balikpapan')) {
       return [

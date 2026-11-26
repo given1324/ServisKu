@@ -761,11 +761,13 @@ class LocationNotifier extends Notifier<LocationState> {
   /// Mengubah koordinat GPS (lat, lng) menjadi Nama Kecamatan/Area + Nama Jalan + Kota
   /// Contoh hasil: "Legok, Jl. Raya Legok, Tangerang (GPS Aktif)"
   Future<String> _reverseGeocodeClean(double lat, double lng) async {
+    // Susun format lengkap: "Nama Jalan/Perumahan, Desa/Kelurahan, Kec. Kecamatan, Kota/Kabupaten"
     String roadName = '';
-    String areaName = '';
+    String villageName = '';
+    String districtName = '';
     String cityName = '';
 
-    // 1. Ambil Nama Jalan & Kecamatan presisi dari Nominatim OpenStreetMap (zoom=18 untuk level jalan)
+    // 1. Ambil Nama Jalan, Desa/Kelurahan, & Kecamatan presisi dari Nominatim OpenStreetMap (zoom=18)
     try {
       final nomUrl = Uri.parse(
         'https://nominatim.openstreetmap.org/reverse?format=json&lat=$lat&lon=$lng&zoom=18&addressdetails=1&accept-language=id',
@@ -786,10 +788,14 @@ class LocationNotifier extends Notifier<LocationState> {
                   '')
               .toString()
               .trim();
-          areaName = (addr['municipality'] ??
-                  addr['city_district'] ??
+          villageName = (addr['village'] ??
                   addr['suburb'] ??
-                  addr['village'] ??
+                  addr['hamlet'] ??
+                  '')
+              .toString()
+              .trim();
+          districtName = (addr['municipality'] ??
+                  addr['city_district'] ??
                   addr['town'] ??
                   '')
               .toString()
@@ -805,8 +811,8 @@ class LocationNotifier extends Notifier<LocationState> {
       }
     } catch (_) {}
 
-    // 2. Jika nama jalan masih kosong, lengkapi dari Photon Komoot Reverse Geocode CDN
-    if (roadName.isEmpty || areaName.isEmpty) {
+    // 2. Jika nama jalan atau kecamatan masih kosong, lengkapi dari Photon Komoot Reverse Geocode CDN
+    if (roadName.isEmpty || districtName.isEmpty) {
       try {
         final photonUrl = Uri.parse(
           'https://photon.komoot.io/reverse?lat=$lat&lon=$lng',
@@ -821,8 +827,11 @@ class LocationNotifier extends Notifier<LocationState> {
               if (roadName.isEmpty) {
                 roadName = (props['street'] ?? props['name'] ?? '').toString().trim();
               }
-              if (areaName.isEmpty) {
-                areaName = (props['district'] ?? props['locality'] ?? '').toString().trim();
+              if (villageName.isEmpty) {
+                villageName = (props['locality'] ?? '').toString().trim();
+              }
+              if (districtName.isEmpty) {
+                districtName = (props['district'] ?? '').toString().trim();
               }
               if (cityName.isEmpty) {
                 cityName = (props['city'] ?? props['county'] ?? props['state'] ?? '').toString().trim();
@@ -834,7 +843,7 @@ class LocationNotifier extends Notifier<LocationState> {
     }
 
     // 3. Fallback ke BigDataCloud jika Nominatim & Photon sedang offline
-    if (areaName.isEmpty && cityName.isEmpty) {
+    if (villageName.isEmpty && districtName.isEmpty && cityName.isEmpty) {
       try {
         final url = Uri.parse(
           'https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=$lat&longitude=$lng&localityLanguage=id',
@@ -842,25 +851,26 @@ class LocationNotifier extends Notifier<LocationState> {
         final res = await http.get(url).timeout(const Duration(seconds: 5));
         if (res.statusCode == 200) {
           final data = json.decode(res.body) as Map<String, dynamic>;
-          areaName = (data['locality'] ?? '').toString().trim();
+          districtName = (data['locality'] ?? '').toString().trim();
           cityName = (data['city'] ?? data['principalSubdivision'] ?? '').toString().trim();
           if (cityName.toLowerCase() == 'jawa') {
-            cityName = 'Tangerang, Banten';
+            cityName = 'Tangerang';
           }
         }
       } catch (_) {}
     }
 
-    // Susun format: "Legok, Jl. Nama Jalan, Kota"
+    final rawParts = <String>[
+      if (roadName.isNotEmpty) roadName,
+      if (villageName.isNotEmpty) villageName,
+      if (districtName.isNotEmpty) districtName,
+      if (cityName.isNotEmpty && cityName.toLowerCase() != 'jawa') cityName,
+    ];
     final parts = <String>[];
-    if (areaName.isNotEmpty) parts.add(areaName);
-    if (roadName.isNotEmpty && roadName.toLowerCase() != areaName.toLowerCase()) {
-      parts.add(roadName);
-    }
-    if (cityName.isNotEmpty &&
-        cityName.toLowerCase() != areaName.toLowerCase() &&
-        cityName.toLowerCase() != 'jawa') {
-      parts.add(cityName);
+    for (final p in rawParts) {
+      if (!parts.any((existing) => existing.toLowerCase() == p.toLowerCase())) {
+        parts.add(p);
+      }
     }
 
     if (parts.isNotEmpty) {
@@ -1116,9 +1126,16 @@ final nearbyWorkshopsProvider = Provider<List<Workshop>>((ref) {
     location.locationName,
   );
 
+  // Jika menggunakan template generik (id: ws-01..ws-08) padahal hasil scan peta real-time (Photon OSM)
+  // sudah menemukan bengkel asli, utamakan bengkel asli agar tidak muncul nama bengkel template palsu.
+  final isGenericTemplate = curated.isNotEmpty && curated.first.id.startsWith('ws-0');
+  final baseList = (isGenericTemplate && liveOsmWorkshops.isNotEmpty)
+      ? <Workshop>[]
+      : <Workshop>[...curated];
+
   // Gabungkan bengkel kurasi dan bengkel real-time OSM tanpa duplikasi nama
-  final combined = <Workshop>[...curated];
-  final existingNames = curated.map((w) => w.nama.toLowerCase().trim()).toSet();
+  final combined = <Workshop>[...baseList];
+  final existingNames = baseList.map((w) => w.nama.toLowerCase().trim()).toSet();
   for (final osmWs in liveOsmWorkshops) {
     if (!existingNames.contains(osmWs.nama.toLowerCase().trim())) {
       existingNames.add(osmWs.nama.toLowerCase().trim());
