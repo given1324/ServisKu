@@ -237,7 +237,13 @@ void main() {
           entry.value.lng,
           entry.value.fullName,
         );
-        expect(generated.length, greaterThanOrEqualTo(8));
+        // Jumlah bengkel per kota berbeda-beda (data asli, bukan angka tetap), jadi yang diuji:
+        // daftar tidak kosong & setiap bengkel berada dalam radius 25 km yang dipakai aplikasi.
+        expect(generated, isNotEmpty);
+        for (final ws in generated) {
+          expect(ws.hitungJarak(entry.value.lat, entry.value.lng), lessThanOrEqualTo(25.0),
+              reason: '${ws.nama} terlalu jauh dari ${entry.key}');
+        }
       });
     }
   });
