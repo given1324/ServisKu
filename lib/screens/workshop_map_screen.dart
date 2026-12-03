@@ -268,7 +268,7 @@ class _WorkshopMapScreenState extends ConsumerState<WorkshopMapScreen> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         const Text('Jarak dari Posisi Anda:', style: TextStyle(color: Color(0xFF64748B), fontSize: 13)),
-                        Text('${workshop.hitungJarak(userLat, userLng)} km',
+                        Text(workshop.jarakLabel(userLat, userLng),
                             style: const TextStyle(color: Color(0xFF135A4B), fontWeight: FontWeight.bold, fontSize: 14)),
                       ],
                     ),
@@ -393,6 +393,7 @@ class _WorkshopMapScreenState extends ConsumerState<WorkshopMapScreen> {
     final workshops = ref.watch(nearbyWorkshopsProvider);
     final selectedCategory = ref.watch(workshopFilterCategoryProvider);
     final liveOsmState = ref.watch(liveOverpassWorkshopsProvider);
+    final roadDistState = ref.watch(roadDistancesProvider);
 
     return Scaffold(
       backgroundColor: bgColor,
@@ -561,11 +562,11 @@ class _WorkshopMapScreenState extends ConsumerState<WorkshopMapScreen> {
                     fontWeight: FontWeight.bold,
                   ),
                 ),
-                if (liveOsmState.isLoading)
-                  const Row(
+                if (liveOsmState.isLoading || roadDistState.isLoading)
+                  Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      SizedBox(
+                      const SizedBox(
                         width: 10,
                         height: 10,
                         child: CircularProgressIndicator(
@@ -573,10 +574,12 @@ class _WorkshopMapScreenState extends ConsumerState<WorkshopMapScreen> {
                           color: Color(0xFF135A4B),
                         ),
                       ),
-                      SizedBox(width: 6),
+                      const SizedBox(width: 6),
                       Text(
-                        'Memindai peta sekitar...',
-                        style: TextStyle(color: Color(0xFF135A4B), fontSize: 10),
+                        liveOsmState.isLoading
+                            ? 'Memindai peta sekitar...'
+                            : 'Menghitung jarak jalan...',
+                        style: const TextStyle(color: Color(0xFF135A4B), fontSize: 10),
                       ),
                     ],
                   ),
@@ -588,25 +591,64 @@ class _WorkshopMapScreenState extends ConsumerState<WorkshopMapScreen> {
           Expanded(
             child: workshops.isEmpty
                 ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.search_off_rounded, color: Colors.grey, size: 48),
-                        const SizedBox(height: 10),
-                        const Text('Tidak ada bengkel yang sesuai filter',
-                            style: TextStyle(color: Colors.white70)),
-                        TextButton(
-                          onPressed: () {
-                            _searchController.clear();
-                            ref.read(workshopSearchQueryProvider.notifier).setQuery('');
-                            ref.read(workshopFilterCategoryProvider.notifier).setCategory('Semua');
-                          },
-                          child: const Text('Reset Filter Pencarian'),
-                        ),
-                      ],
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (liveOsmState.isLoading) ...[
+                            const CircularProgressIndicator(color: Color(0xFF135A4B)),
+                            const SizedBox(height: 12),
+                            const Text(
+                              'Mencari bengkel di sekitar lokasi Anda...',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: Color(0xFF475569)),
+                            ),
+                          ] else ...[
+                            const Icon(Icons.search_off_rounded, color: Colors.grey, size: 48),
+                            const SizedBox(height: 10),
+                            Text(
+                              liveOsmState.hasError
+                                  ? 'Gagal memindai bengkel. Periksa koneksi internet Anda.'
+                                  : 'Belum ada bengkel yang ditemukan di sekitar lokasi ini.',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(color: Color(0xFF475569)),
+                            ),
+                            const SizedBox(height: 12),
+                            ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF135A4B),
+                                foregroundColor: Colors.white,
+                              ),
+                              icon: const Icon(Icons.map_rounded, size: 18),
+                              label: const Text('Cari Bengkel Terdekat di Google Maps'),
+                              onPressed: () => _launchGoogleMaps(
+                                'bengkel terdekat',
+                                Workshop.googleMapsNearbySearchUrl(
+                                  locationState.latitude,
+                                  locationState.longitude,
+                                ),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () {
+                                _searchController.clear();
+                                ref.read(workshopSearchQueryProvider.notifier).setQuery('');
+                                ref.read(workshopFilterCategoryProvider.notifier).setCategory('Semua');
+                                ref.invalidate(liveOverpassWorkshopsProvider);
+                              },
+                              child: const Text('Reset Filter & Pindai Ulang'),
+                            ),
+                          ],
+                        ],
+                      ),
                     ),
                   )
-                : ListView.separated(
+                : RefreshIndicator(
+                    color: const Color(0xFF135A4B),
+                    onRefresh: () => ref.refresh(liveOverpassWorkshopsProvider.future),
+                    child: ListView.separated(
+                    physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.all(16),
                     itemCount: workshops.length,
                     separatorBuilder: (_, _) => const SizedBox(height: 12),
@@ -616,6 +658,7 @@ class _WorkshopMapScreenState extends ConsumerState<WorkshopMapScreen> {
 
                       return _buildWorkshopCard(item, distance, locationState.latitude, locationState.longitude);
                     },
+                  ),
                   ),
           ),
         ],
@@ -1082,7 +1125,7 @@ class _WorkshopMapScreenState extends ConsumerState<WorkshopMapScreen> {
                     const Icon(Icons.navigation_rounded, color: Color(0xFF135A4B), size: 14),
                     const SizedBox(width: 4),
                     Text(
-                      '$distance km',
+                      item.jarakLabel(userLat, userLng),
                       style: const TextStyle(
                         color: Color(0xFF135A4B),
                         fontWeight: FontWeight.bold,

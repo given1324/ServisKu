@@ -33,9 +33,18 @@ class Workshop {
     this.customDistanceKm,
   });
 
+  /// true jika jarak berasal dari rute jalan asli (OSRM), false jika masih perkiraan.
+  bool get isRoadDistance => customDistanceKm != null;
+
+  /// Teks jarak untuk UI: "5.6 km" (jarak jalan asli) atau "± 2.8 km" (perkiraan).
+  String jarakLabel(double userLat, double userLng) {
+    final km = hitungJarak(userLat, userLng);
+    return isRoadDistance ? '$km km' : '± $km km';
+  }
+
   /// Menghitung jarak tempuh jalan raya (km) dari posisi pengguna.
   /// Menggunakan hasil perhitungan rute jalan asli (customDistanceKm dari OSRM) jika tersedia,
-  /// atau rumus Haversine dengan faktor kelokan jalan raya perkotaan (1.28x).
+  /// atau perkiraan: rumus Haversine (garis lurus) dikali faktor kelokan jalan (1.18x).
   double hitungJarak(double userLat, double userLng) {
     if (customDistanceKm != null) return customDistanceKm!;
     const double earthRadius = 6371; // km
@@ -80,12 +89,18 @@ class Workshop {
     return 'https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent('$nama $alamat')}';
   }
 
+  /// URL Google Maps untuk mencari semua bengkel motor di sekitar titik GPS pengguna
+  static String googleMapsNearbySearchUrl(double userLat, double userLng) {
+    return 'https://www.google.com/maps/search/bengkel+motor/@$userLat,$userLng,15z';
+  }
+
   /// URL resmi Google Maps untuk rute penunjuk arah langsung:
   /// - Mengunci titik awal (origin) pada koordinat GPS pengguna ($userLat,$userLng)
   /// - Mengarahkan tujuan (destination) ke Nama & Alamat Resmi Bengkel yang terdaftar di Google Maps
   String getGoogleMapsDirectionUrl(double userLat, double userLng) {
-    final destQuery = Uri.encodeComponent('$nama, $alamat');
-    return 'https://www.google.com/maps/dir/?api=1&origin=$userLat,$userLng&destination=$destQuery&travelmode=driving';
+    // Gunakan koordinat asli bengkel sebagai tujuan agar Google Maps tidak salah menebak
+    // lokasi dari teks nama/alamat (yang sering ambigu untuk bengkel kecil).
+    return 'https://www.google.com/maps/dir/?api=1&origin=$userLat,$userLng&destination=$latitude,$longitude&travelmode=two-wheeler';
   }
 
   Map<String, dynamic> toMap() {
@@ -757,7 +772,7 @@ class Workshop {
         ? addressParts.join(', ')
         : 'Area $city (${lat.toStringAsFixed(4)}, ${lon.toStringAsFixed(4)})';
 
-    final openingHours = tags['opening_hours']?.toString() ?? '08:00 - 17:30 (Buka)';
+    final openingHours = tags['opening_hours']?.toString() ?? 'Jam buka: cek di Google Maps';
     final phone = tags['phone']?.toString() ?? tags['contact:phone']?.toString() ?? '-';
 
     return Workshop(
@@ -835,7 +850,7 @@ class Workshop {
       longitude: lon,
       rating: isOfficial ? 4.8 : 4.6,
       totalUlasan: isOfficial ? 190 : 95,
-      jamBuka: '08:00 - 17:30 (Buka)',
+      jamBuka: 'Jam buka: cek di Google Maps',
       nomorTelepon: '-',
       isOfficial: isOfficial,
       isOpenNow: true,

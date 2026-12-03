@@ -774,7 +774,7 @@ class LocationNotifier extends Notifier<LocationState> {
       );
       final nomRes = await http.get(
         nomUrl,
-        headers: {'User-Agent': 'ServisKuApp/1.0'},
+        headers: {if (!kIsWeb) 'User-Agent': 'ServisKuApp/1.0 (Flutter)'},
       ).timeout(const Duration(seconds: 4));
 
       if (nomRes.statusCode == 200) {
@@ -1062,62 +1062,144 @@ final workshopSearchQueryProvider = NotifierProvider<WorkshopSearchQueryNotifier
   return WorkshopSearchQueryNotifier();
 });
 
-/// Provider asinkron yang memindai titik bengkel motor asli di sekitar GPS pengguna
-/// menggunakan Photon OpenStreetMap CDN API (respon cepat < 500ms tanpa timeout).
+/// Membangun query Overpass QL untuk semua POI bengkel motor / tambal ban / dealer motor
+/// dalam radius [radiusM] meter dari titik GPS pengguna.
+String _buildOverpassQuery(double lat, double lng, int radiusM) {
+  final around = '(around:$radiusM,$lat,$lng)';
+  // Hanya filter tag persis (tanpa regex nama) agar query ringan & cepat di server publik.
+  // Bengkel yang hanya bisa dikenali dari namanya dilengkapi oleh pencarian Photon.
+  return '[out:json][timeout:20];('
+      'nwr["shop"="motorcycle_repair"]$around;'
+      'nwr["shop"="motorcycle"]$around;'
+      'nwr["shop"="tyres"]$around;'
+      'nwr["craft"="motorcycle_repair"]$around;'
+      ');out center tags 80;';
+}
+
+// Server publik Overpass sering penuh/gangguan, jadi disiapkan beberapa cadangan.
+const _overpassEndpoints = [
+  'https://overpass-api.de/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
+];
+
+/// Mengambil bengkel asli dari OpenStreetMap (Overpass API) di sekitar koordinat.
+/// Mencoba beberapa server cadangan; mengembalikan null jika semua server gagal.
+Future<List<Workshop>?> _fetchOverpassWorkshops(
+  double lat,
+  double lng,
+  int radiusM,
+  String fallbackArea,
+) async {
+  final query = _buildOverpassQuery(lat, lng, radiusM);
+  for (final endpoint in _overpassEndpoints) {
+    try {
+      final res = await http
+          .post(
+            Uri.parse(endpoint),
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded',
+              'Accept': 'application/json',
+              if (!kIsWeb) 'User-Agent': 'ServisKuApp/1.0 (Flutter)',
+            },
+            body: {'data': query},
+          )
+          .timeout(const Duration(seconds: 12));
+      if (res.statusCode != 200) {
+        AppLogger.warning('Bengkel', 'Overpass $endpoint merespon ${res.statusCode}');
+        continue;
+      }
+      final decoded = json.decode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+      final elements = decoded['elements'] as List<dynamic>? ?? [];
+      final list = <Workshop>[];
+      for (final raw in elements) {
+        if (raw is Map<String, dynamic>) {
+          final ws = Workshop.fromOverpassElement(raw, fallbackArea);
+          if (ws != null) list.add(ws);
+        }
+      }
+      return list;
+    } catch (e) {
+      AppLogger.warning('Bengkel', 'Overpass $endpoint gagal: $e');
+    }
+  }
+  return null;
+}
+
+/// Provider asinkron yang memindai titik bengkel motor asli di sekitar GPS pengguna.
+/// Sumber utama: OpenStreetMap Overpass API (pencarian POI berdasarkan radius).
+/// Sumber tambahan: Photon Komoot (pencarian teks) untuk melengkapi hasil.
 final liveOverpassWorkshopsProvider = FutureProvider<List<Workshop>>((ref) async {
-  final location = ref.watch(locationProvider);
-  final lat = location.latitude;
-  final lng = location.longitude;
+  final location = ref.watch(locationProvider.select((l) => (l.latitude, l.longitude)));
+  final locationName = ref.read(locationProvider).locationName;
+  final lat = location.$1;
+  final lng = location.$2;
 
   final results = <Workshop>[];
   final seenNames = <String>{};
 
-  // Query paralel ke Photon Komoot CDN untuk "bengkel" dan "ahass" di sekitar koordinat GPS
-  final keywords = ['bengkel motor', 'ahass', 'planet ban'];
-  for (final keyword in keywords) {
-    try {
-      final uri = Uri.parse(
-        'https://photon.komoot.io/api/?q=${Uri.encodeComponent(keyword)}&lat=$lat&lon=$lng&limit=12',
-      );
-      final res = await http
-          .get(uri, headers: {'Accept': 'application/json'})
-          .timeout(const Duration(seconds: 4));
+  void addUnique(Workshop ws) {
+    // Hanya bengkel dalam radius maksimal 15 km yang dianggap "terdekat"
+    if (ws.hitungJarak(lat, lng) > 15 * 1.18) return;
+    final key = ws.nama.toLowerCase().trim();
+    if (seenNames.add(key)) results.add(ws);
+  }
 
-      if (res.statusCode == 200) {
-        final decoded = json.decode(res.body) as Map<String, dynamic>;
+  // 1. Overpass: mulai radius 3 km, perluas bertahap jika bengkel yang ditemukan masih sedikit
+  Future<List<Workshop>> scanOverpass() async {
+    final found = <Workshop>[];
+    for (final radius in const [3000, 7000, 15000]) {
+      final res = await _fetchOverpassWorkshops(lat, lng, radius, locationName);
+      if (res == null) break; // semua server gagal
+      found
+        ..clear()
+        ..addAll(res);
+      if (found.length >= 5) break;
+    }
+    return found;
+  }
+
+  // 2. Photon: pencarian teks berbasis lokasi untuk bengkel yang tidak ber-tag di OSM
+  Future<List<Workshop>> scanPhoton() async {
+    final found = <Workshop>[];
+    const keywords = ['bengkel motor', 'ahass', 'tambal ban', 'yamaha'];
+    await Future.wait(keywords.map((keyword) async {
+      try {
+        final uri = Uri.parse(
+          'https://photon.komoot.io/api/?q=${Uri.encodeComponent(keyword)}&lat=$lat&lon=$lng&limit=15',
+        );
+        final res = await http
+            .get(uri, headers: {'Accept': 'application/json'})
+            .timeout(const Duration(seconds: 6));
+        if (res.statusCode != 200) return;
+        final decoded = json.decode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
         final features = decoded['features'] as List<dynamic>? ?? [];
         for (final raw in features) {
           if (raw is Map<String, dynamic>) {
-            final ws = Workshop.fromPhotonFeature(
-              raw,
-              lat,
-              lng,
-              location.locationName,
-            );
-            if (ws != null) {
-              final key = ws.nama.toLowerCase().trim();
-              if (!seenNames.contains(key)) {
-                seenNames.add(key);
-                results.add(ws);
-              }
-            }
+            final ws = Workshop.fromPhotonFeature(raw, lat, lng, locationName);
+            if (ws != null) found.add(ws);
           }
         }
+      } catch (_) {
+        // Abaikan jika jaringan lambat; hasil Overpass tetap dipakai
       }
-    } catch (_) {
-      // Abaikan secara senyap jika jaringan seluler lambat; daftar kurasi tetap tampil instan
-    }
+    }));
+    return found;
   }
 
+  AppLogger.info('Bengkel', 'Memindai bengkel di sekitar ($lat, $lng) via OpenStreetMap...');
+  final scans = await Future.wait([scanOverpass(), scanPhoton()]);
+  scans[0].forEach(addUnique); // hasil Overpass (tag resmi) diutamakan
+  scans[1].forEach(addUnique);
+
+  AppLogger.success('Bengkel', 'Ditemukan ${results.length} bengkel asli di sekitar lokasi');
   return results;
 });
 
-// List bengkel terdekat yang menggabungkan hasil pemindaian real-time + bengkel kurasi kota
-// dengan perhitungan jarak jalan raya langsung dari koordinat asli
-final nearbyWorkshopsProvider = Provider<List<Workshop>>((ref) {
+// Gabungan bengkel hasil pemindaian real-time + bengkel kurasi kota (belum difilter)
+final _combinedWorkshopsProvider = Provider<List<Workshop>>((ref) {
   final location = ref.watch(locationProvider);
-  final category = ref.watch(workshopFilterCategoryProvider);
-  final search = ref.watch(workshopSearchQueryProvider).toLowerCase();
   final liveOsmWorkshops = ref.watch(liveOverpassWorkshopsProvider).value ?? [];
 
   final curated = Workshop.generateForLocation(
@@ -1126,24 +1208,100 @@ final nearbyWorkshopsProvider = Provider<List<Workshop>>((ref) {
     location.locationName,
   );
 
-  // Jika menggunakan template generik (id: ws-01..ws-08) padahal hasil scan peta real-time (Photon OSM)
-  // sudah menemukan bengkel asli, utamakan bengkel asli agar tidak muncul nama bengkel template palsu.
+  // Template generik (id: ws-01..ws-08) hanyalah data contoh yang dibuat mengelilingi titik GPS,
+  // BUKAN bengkel asli, sehingga tidak boleh ditampilkan sebagai "bengkel terdekat".
+  // Data kurasi kota tetap dipakai hanya jika memang berada dekat dengan pengguna.
   final isGenericTemplate = curated.isNotEmpty && curated.first.id.startsWith('ws-0');
-  final baseList = (isGenericTemplate && liveOsmWorkshops.isNotEmpty)
+  final baseList = isGenericTemplate
       ? <Workshop>[]
-      : <Workshop>[...curated];
+      : curated
+          .where((w) => w.hitungJarak(location.latitude, location.longitude) <= 25)
+          .toList();
 
   // Gabungkan bengkel kurasi dan bengkel real-time OSM tanpa duplikasi nama
-  final combined = <Workshop>[...baseList];
-  final existingNames = baseList.map((w) => w.nama.toLowerCase().trim()).toSet();
-  for (final osmWs in liveOsmWorkshops) {
-    if (!existingNames.contains(osmWs.nama.toLowerCase().trim())) {
-      existingNames.add(osmWs.nama.toLowerCase().trim());
-      combined.add(osmWs);
+  final combined = <Workshop>[...liveOsmWorkshops];
+  final existingNames = liveOsmWorkshops.map((w) => w.nama.toLowerCase().trim()).toSet();
+  for (final ws in baseList) {
+    if (existingNames.add(ws.nama.toLowerCase().trim())) {
+      combined.add(ws);
     }
   }
+  return combined;
+});
 
-  var list = combined;
+/// Server publik OSRM (data jalan OpenStreetMap). Server demo hanya menyediakan profil
+/// "driving" (mobil); rute motor umumnya mengikuti jalan yang sama.
+const _osrmTableBase = 'https://router.project-osrm.org/table/v1/driving';
+const _osrmMaxDestinations = 90;
+
+/// Menghitung jarak jalan asli (km) dari posisi pengguna ke tiap bengkel memakai OSRM Table API.
+/// Satu permintaan menghitung jarak ke banyak bengkel sekaligus.
+/// Hasil: Map id bengkel -> jarak jalan (km). Bengkel yang gagal dihitung tidak dimasukkan,
+/// sehingga tetap memakai jarak perkiraan.
+final roadDistancesProvider = FutureProvider<Map<String, double>>((ref) async {
+  final coords = ref.watch(locationProvider.select((l) => (l.latitude, l.longitude)));
+  final workshops = ref.watch(_combinedWorkshopsProvider);
+  if (workshops.isEmpty) return const {};
+
+  final userLat = coords.$1;
+  final userLng = coords.$2;
+
+  // Prioritaskan bengkel yang paling dekat secara garis lurus jika jumlahnya melebihi batas server
+  final candidates = [...workshops]
+    ..sort((a, b) => a.hitungJarak(userLat, userLng).compareTo(b.hitungJarak(userLat, userLng)));
+
+  final result = <String, double>{};
+  for (var start = 0; start < candidates.length; start += _osrmMaxDestinations) {
+    final chunk = candidates.skip(start).take(_osrmMaxDestinations).toList();
+    final points = <String>[
+      '${userLng.toStringAsFixed(6)},${userLat.toStringAsFixed(6)}',
+      for (final w in chunk) '${w.longitude.toStringAsFixed(6)},${w.latitude.toStringAsFixed(6)}',
+    ];
+    final uri = Uri.parse('$_osrmTableBase/${points.join(';')}?sources=0&annotations=distance');
+    try {
+      final res = await http.get(uri, headers: {
+        'Accept': 'application/json',
+        if (!kIsWeb) 'User-Agent': 'ServisKuApp/1.0 (Flutter)',
+      }).timeout(const Duration(seconds: 10));
+      if (res.statusCode != 200) {
+        AppLogger.warning('Jarak', 'OSRM merespon ${res.statusCode}, memakai jarak perkiraan');
+        break;
+      }
+      final decoded = json.decode(res.body) as Map<String, dynamic>;
+      if (decoded['code'] != 'Ok') break;
+      final row = (decoded['distances'] as List<dynamic>?)?.first as List<dynamic>?;
+      if (row == null) break;
+      // Indeks 0 adalah titik pengguna sendiri; bengkel dimulai dari indeks 1
+      for (var i = 0; i < chunk.length && i + 1 < row.length; i++) {
+        final meters = row[i + 1];
+        if (meters is num) {
+          result[chunk[i].id] = double.parse((meters / 1000).toStringAsFixed(1));
+        }
+      }
+    } catch (e) {
+      AppLogger.warning('Jarak', 'OSRM gagal ($e), memakai jarak perkiraan');
+      break;
+    }
+  }
+  if (result.isNotEmpty) {
+    AppLogger.success('Jarak', 'Jarak jalan asli dihitung untuk ${result.length} bengkel');
+  }
+  return result;
+});
+
+// List bengkel terdekat (sudah difilter) dengan jarak jalan asli dari OSRM bila tersedia,
+// diurutkan dari yang terdekat.
+final nearbyWorkshopsProvider = Provider<List<Workshop>>((ref) {
+  final location = ref.watch(locationProvider);
+  final category = ref.watch(workshopFilterCategoryProvider);
+  final search = ref.watch(workshopSearchQueryProvider).toLowerCase();
+  final combined = ref.watch(_combinedWorkshopsProvider);
+  final roadDistances = ref.watch(roadDistancesProvider).value ?? const <String, double>{};
+
+  var list = combined.map((w) {
+    final road = roadDistances[w.id];
+    return road != null ? w.copyWith(customDistanceKm: road) : w;
+  }).toList();
 
   if (category != 'Semua') {
     list = list.where((w) => w.kategori == category || (category == 'Resmi' && w.isOfficial)).toList();
@@ -1156,7 +1314,7 @@ final nearbyWorkshopsProvider = Provider<List<Workshop>>((ref) {
         w.kategori.toLowerCase().contains(search)).toList();
   }
 
-  // Hitung ulang dan urutkan dari jarak jalan terdekat ke terjauh terhadap koordinat pengguna
+  // Urutkan dari jarak jalan terdekat ke terjauh terhadap koordinat pengguna
   list.sort((a, b) => a.hitungJarak(location.latitude, location.longitude)
       .compareTo(b.hitungJarak(location.latitude, location.longitude)));
 
