@@ -84,6 +84,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final registeredUsers = await ref.read(authProvider.notifier).getRegisteredUsers();
     final customGmailController = TextEditingController();
     final customPasswordController = TextEditingController();
+    final passwordFocusNode = FocusNode();
     String? modalError;
 
     if (!mounted) return;
@@ -236,9 +237,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                             ),
                             trailing: const Icon(Icons.arrow_forward_ios, size: 14, color: Color(0xFF135A4B)),
-                            onTap: () async {
-                              Navigator.pop(modalCtx);
-                              await _handleGoogleLogin(email);
+                            // Memilih akun hanya mengisi email; kata sandi tetap wajib diisi
+                            // agar akun tidak bisa dibuka orang lain di perangkat yang sama.
+                            onTap: () {
+                              setModalState(() {
+                                customGmailController.text = email;
+                                customPasswordController.clear();
+                                modalError = null;
+                              });
+                              passwordFocusNode.requestFocus();
                             },
                           ),
                         );
@@ -273,6 +280,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     const SizedBox(height: 8),
                     TextField(
                       controller: customPasswordController,
+                      focusNode: passwordFocusNode,
                       obscureText: true,
                       decoration: InputDecoration(
                         hintText: 'Kata Sandi Akun',
@@ -357,40 +365,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         );
       },
     );
-  }
-
-  Future<void> _handleGoogleLogin(String email) async {
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
-
-    try {
-      await ref.read(authProvider.notifier).loginWithGoogle(email);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: const Color(0xFF135A4B),
-            content: Text(
-              'Berhasil masuk dengan akun Google: $email',
-              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-            ),
-          ),
-        );
-        Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => const MainNavigationScreen()),
-          (route) => false,
-        );
-      }
-    } catch (e) {
-      setState(() {
-        _errorMessage = e.toString().replaceAll('Exception: ', '');
-      });
-    } finally {
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
-    }
   }
 
   @override

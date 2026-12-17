@@ -17,6 +17,8 @@ import '../services/gps_helper.dart';
 import '../services/supabase_service.dart';
 import '../utils/app_logger.dart';
 import '../utils/component_calculator.dart';
+import '../utils/password_hasher.dart';
+import '../utils/user_scoped_storage.dart';
 
 // Provider untuk instance SharedPreferences opsional (dapat di-override di main/test)
 final sharedPreferencesProvider = Provider<SharedPreferences?>((ref) {
@@ -28,10 +30,17 @@ final apiServiceProvider = Provider<ApiService?>((ref) {
   return null;
 });
 
+// ID akun yang sedang login. Semua data (riwayat, komponen, motor, notifikasi) bergantung
+// pada provider ini, sehingga otomatis dimuat ulang ketika pengguna logout / ganti akun.
+final currentUserIdProvider = Provider<String?>((ref) {
+  return ref.watch(authProvider.select((auth) => auth.value?.id));
+});
+
 // Provider khusus untuk ProfileRepository (request API & penyimpanan profil kendaraan)
 final profileRepositoryProvider = Provider<ProfileRepository>((ref) {
   final prefs = ref.watch(sharedPreferencesProvider);
-  return ProfileRepository(prefs: prefs);
+  final userId = ref.watch(currentUserIdProvider);
+  return ProfileRepository(prefs: prefs, userKey: userId);
 });
 
 // Provider untuk ServiceRepository yang menghubungkan Notifier ke Backend API & local cache
@@ -39,10 +48,12 @@ final serviceRepositoryProvider = Provider<ServiceRepository>((ref) {
   final prefs = ref.watch(sharedPreferencesProvider);
   final api = ref.watch(apiServiceProvider);
   final profileRepo = ref.watch(profileRepositoryProvider);
+  final userId = ref.watch(currentUserIdProvider);
   return ServiceRepository(
     prefs: prefs,
     apiService: api,
     profileRepository: profileRepo,
+    userKey: userId,
   );
 });
 
@@ -50,6 +61,7 @@ final serviceRepositoryProvider = Provider<ServiceRepository>((ref) {
 class ServiceHistoryNotifier extends AsyncNotifier<List<ServiceHistory>> {
   @override
   Future<List<ServiceHistory>> build() async {
+    ref.watch(serviceRepositoryProvider);
     return _fetchData();
   }
 
@@ -133,7 +145,7 @@ final serviceHistoryProvider = AsyncNotifierProvider<ServiceHistoryNotifier, Lis
 class VehicleInfoNotifier extends AsyncNotifier<VehicleInfo> {
   @override
   Future<VehicleInfo> build() async {
-    final repository = ref.read(serviceRepositoryProvider);
+    final repository = ref.watch(serviceRepositoryProvider);
     return await repository.fetchVehicleInfo();
   }
 
@@ -154,7 +166,7 @@ final vehicleInfoProvider = AsyncNotifierProvider<VehicleInfoNotifier, VehicleIn
 class ServiceComponentsNotifier extends AsyncNotifier<List<ServiceComponent>> {
   @override
   Future<List<ServiceComponent>> build() async {
-    final repository = ref.read(serviceRepositoryProvider);
+    final repository = ref.watch(serviceRepositoryProvider);
     return await repository.fetchComponents();
   }
 
@@ -256,6 +268,14 @@ class AuthNotifier extends AsyncNotifier<UserModel?> {
         final filtered = decoded.where((e) {
           final email = (e as Map)['email']?.toString().toLowerCase() ?? '';
           return email != 'budi.rider@gmail.com' && e['id'] != 'usr-001';
+        }).map((e) {
+          // Migrasi: ganti kata sandi teks biasa (versi lama) menjadi hash + salt
+          final map = Map<String, dynamic>.from(e as Map);
+          final legacyPassword = map.remove('password');
+          if (legacyPassword != null && map['passwordHash'] == null) {
+            map.addAll(PasswordHasher.createRecord(legacyPassword.toString()));
+          }
+          return map;
         }).toList();
         await prefs.setString(registeredUsersStorageKey, json.encode(filtered));
         return;
@@ -266,7 +286,7 @@ class AuthNotifier extends AsyncNotifier<UserModel?> {
 
   /// Mendapatkan daftar akun yang sudah terdaftar
   Future<List<Map<String, dynamic>>> getRegisteredUsers() async {
-    final prefs = ref.watch(sharedPreferencesProvider) ?? await SharedPreferences.getInstance();
+    final prefs = ref.read(sharedPreferencesProvider) ?? await SharedPreferences.getInstance();
     await _ensureDefaultRegisteredUsers(prefs);
     final raw = prefs.getString(registeredUsersStorageKey);
     if (raw != null && raw.isNotEmpty) {
@@ -292,7 +312,7 @@ class AuthNotifier extends AsyncNotifier<UserModel?> {
       'id': user.id,
       'nama': user.nama,
       'email': user.email.toLowerCase(),
-      'password': password,
+      ...PasswordHasher.createRecord(password),
       'createdAt': user.createdAt.toIso8601String(),
       'isGuest': false,
     };
@@ -327,7 +347,7 @@ class AuthNotifier extends AsyncNotifier<UserModel?> {
             createdAt: DateTime.tryParse(sbUser.createdAt) ?? DateTime.now(),
             isGuest: false,
           );
-          final prefs = ref.watch(sharedPreferencesProvider) ?? await SharedPreferences.getInstance();
+          final prefs = ref.read(sharedPreferencesProvider) ?? await SharedPreferences.getInstance();
           await prefs.setString(authStorageKey, user.toJson());
           await _syncLocalRegisteredUser(prefs, user, trimmedPassword);
           AppLogger.success('AUTH', 'Login Supabase berhasil untuk akun: $trimmedEmail');
@@ -347,7 +367,7 @@ class AuthNotifier extends AsyncNotifier<UserModel?> {
             createdAt: DateTime.now(),
             isGuest: false,
           );
-          final prefs = ref.watch(sharedPreferencesProvider) ?? await SharedPreferences.getInstance();
+          final prefs = ref.read(sharedPreferencesProvider) ?? await SharedPreferences.getInstance();
           await prefs.setString(authStorageKey, user.toJson());
           await _syncLocalRegisteredUser(prefs, user, trimmedPassword);
           state = AsyncValue.data(user);
@@ -376,13 +396,28 @@ class AuthNotifier extends AsyncNotifier<UserModel?> {
     }
 
     final userMap = users[matchedIndex];
-    if (userMap['password'] != trimmedPassword) {
+
+    // Akun yang sudah tersambung ke Supabase (id bukan 'usr-...') wajib mengikuti keputusan Supabase:
+    // jika Supabase menolak kata sandinya, kata sandi lama yang tersimpan di perangkat tidak boleh dipakai.
+    final isLocalOnlyAccount = (userMap['id']?.toString() ?? '').startsWith('usr-');
+    if (supabaseErrorMsg != null &&
+        supabaseErrorMsg.toLowerCase().contains('invalid login credentials') &&
+        !isLocalOnlyAccount) {
+      throw Exception('Email atau kata sandi salah. Silakan periksa kembali kata sandi Anda.');
+    }
+
+    if (!PasswordHasher.verify(userMap, trimmedPassword)) {
       throw Exception('Kata sandi salah. Silakan periksa kembali kata sandi Anda.');
     }
 
     final user = UserModel.fromMap(userMap);
-    final prefs = ref.watch(sharedPreferencesProvider) ?? await SharedPreferences.getInstance();
+    final prefs = ref.read(sharedPreferencesProvider) ?? await SharedPreferences.getInstance();
     await prefs.setString(authStorageKey, user.toJson());
+
+    // Pastikan tidak ada sesi Supabase milik akun lain yang masih aktif
+    try {
+      await sbClient?.auth.signOut();
+    } catch (_) {}
 
     // Coba daftarkan otomatis ke Supabase di latar belakang agar akun tersinkron
     if (sbClient != null) {
@@ -398,64 +433,13 @@ class AuthNotifier extends AsyncNotifier<UserModel?> {
     state = AsyncValue.data(user);
   }
 
-  /// Login via Gmail / Google
-  Future<void> loginWithGoogle(String email) async {
-    final trimmedEmail = email.trim().toLowerCase();
-
-    final sbClient = SupabaseService.client;
-    if (sbClient != null) {
-      try {
-        final users = await getRegisteredUsers();
-        final matched = users.where((u) => (u['email'] as String? ?? '').toLowerCase() == trimmedEmail);
-        if (matched.isNotEmpty && matched.first['password'] != null) {
-          final res = await sbClient.auth.signInWithPassword(
-            email: trimmedEmail,
-            password: matched.first['password'],
-          );
-          final sbUser = res.user;
-          if (sbUser != null) {
-            final user = UserModel(
-              id: sbUser.id,
-              nama: sbUser.userMetadata?['nama']?.toString() ?? trimmedEmail.split('@').first.toUpperCase(),
-              email: sbUser.email ?? trimmedEmail,
-              createdAt: DateTime.tryParse(sbUser.createdAt) ?? DateTime.now(),
-              isGuest: false,
-            );
-            final prefs = ref.watch(sharedPreferencesProvider) ?? await SharedPreferences.getInstance();
-            await prefs.setString(authStorageKey, user.toJson());
-            state = AsyncValue.data(user);
-            return;
-          }
-        }
-      } catch (_) {}
-    }
-
-    await Future.delayed(const Duration(milliseconds: 200));
-    final users = await getRegisteredUsers();
-    final matchedIndex = users.indexWhere(
-      (u) => (u['email'] as String? ?? '').toLowerCase() == trimmedEmail,
-    );
-
-    if (matchedIndex == -1) {
-      throw Exception(
-        'Akun Gmail ($trimmedEmail) belum terdaftar di ServisKu! Hanya akun yang sudah terdaftar yang dapat masuk. Silakan registrasi terlebih dahulu.',
-      );
-    }
-
-    final userMap = users[matchedIndex];
-    final user = UserModel.fromMap(userMap);
-    final prefs = ref.watch(sharedPreferencesProvider) ?? await SharedPreferences.getInstance();
-    await prefs.setString(authStorageKey, user.toJson());
-    state = AsyncValue.data(user);
-  }
-
   /// Registrasi Akun Baru (Daftarkan ke Supabase Auth & lokal)
   Future<void> register(String nama, String email, String password) async {
     final trimmedEmail = email.trim().toLowerCase();
     final trimmedPassword = password.trim();
     final trimmedNama = nama.trim();
 
-    final prefs = ref.watch(sharedPreferencesProvider) ?? await SharedPreferences.getInstance();
+    final prefs = ref.read(sharedPreferencesProvider) ?? await SharedPreferences.getInstance();
     final users = await getRegisteredUsers();
     final exists = users.any(
       (u) => (u['email'] as String? ?? '').toLowerCase() == trimmedEmail,
@@ -488,7 +472,7 @@ class AuthNotifier extends AsyncNotifier<UserModel?> {
       'id': generatedId,
       'nama': trimmedNama,
       'email': trimmedEmail,
-      'password': trimmedPassword,
+      ...PasswordHasher.createRecord(trimmedPassword),
       'createdAt': DateTime.now().toIso8601String(),
       'isGuest': false,
     };
@@ -503,8 +487,11 @@ class AuthNotifier extends AsyncNotifier<UserModel?> {
 
   Future<void> loginAsGuest() async {
     state = const AsyncValue.loading();
+    try {
+      await SupabaseService.client?.auth.signOut();
+    } catch (_) {}
     await Future.delayed(const Duration(milliseconds: 150));
-    final prefs = ref.watch(sharedPreferencesProvider) ?? await SharedPreferences.getInstance();
+    final prefs = ref.read(sharedPreferencesProvider) ?? await SharedPreferences.getInstance();
     await prefs.setString(authStorageKey, UserModel.guestUser.toJson());
     state = AsyncValue.data(UserModel.guestUser);
   }
@@ -514,7 +501,7 @@ class AuthNotifier extends AsyncNotifier<UserModel?> {
     try {
       await SupabaseService.client?.auth.signOut();
     } catch (_) {}
-    final prefs = ref.watch(sharedPreferencesProvider) ?? await SharedPreferences.getInstance();
+    final prefs = ref.read(sharedPreferencesProvider) ?? await SharedPreferences.getInstance();
     await prefs.remove(authStorageKey);
     state = const AsyncValue.data(null);
   }
@@ -543,13 +530,17 @@ final notificationPermissionProvider = NotifierProvider<NotificationPermissionNo
 class NotificationNotifier extends AsyncNotifier<List<ServiceNotification>> {
   static const String storageKey = 'servisku_notifications_v1';
 
+  String get _storageKey => UserScopedStorage.key(storageKey, ref.read(currentUserIdProvider));
+
   @override
   Future<List<ServiceNotification>> build() async {
     final prefs = ref.watch(sharedPreferencesProvider);
+    final userId = ref.watch(currentUserIdProvider);
     if (prefs == null) {
       return [];
     }
-    final jsonStr = prefs.getString(storageKey);
+    await UserScopedStorage.migrateLegacy(prefs, storageKey, userId);
+    final jsonStr = prefs.getString(UserScopedStorage.key(storageKey, userId));
     if (jsonStr != null && jsonStr.isNotEmpty) {
       try {
         final List<dynamic> decoded = json.decode(jsonStr) as List<dynamic>;
@@ -689,14 +680,14 @@ class NotificationNotifier extends AsyncNotifier<List<ServiceNotification>> {
   Future<void> clearAll() async {
     state = const AsyncValue.data([]);
     final prefs = ref.read(sharedPreferencesProvider);
-    await prefs?.remove(storageKey);
+    await prefs?.remove(_storageKey);
   }
 
   Future<void> _persist(List<ServiceNotification> list) async {
     final prefs = ref.read(sharedPreferencesProvider);
     if (prefs == null) return;
     final jsonList = list.map((e) => e.toMap()).toList();
-    await prefs.setString(storageKey, json.encode(jsonList));
+    await prefs.setString(_storageKey, json.encode(jsonList));
   }
 }
 

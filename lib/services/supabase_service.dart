@@ -13,7 +13,7 @@ class SupabaseService {
     try {
       await Supabase.initialize(
         url: supabaseUrl,
-        anonKey: supabaseAnonKey,
+        publishableKey: supabaseAnonKey,
       );
       isInitialized = true;
       debugPrint('✅ [Supabase] Berhasil terhubung ke Supabase PostgreSQL: $supabaseUrl');

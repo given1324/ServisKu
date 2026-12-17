@@ -35,8 +35,10 @@ class ComponentCalculator {
     final completedServices = findCompletedServices(component, historyList);
     final pending = hasPendingService(component, historyList);
 
+    // Servis terakhir = odometer TERTINGGI dari servis yang selesai, bukan data yang terakhir
+    // diinput: pengguna bisa saja mencatat servis lama belakangan (urutan input ≠ urutan km).
     final int lastServicedKm = completedServices.isNotEmpty
-        ? completedServices.first.odometer
+        ? completedServices.map((s) => s.odometer).reduce((a, b) => a > b ? a : b)
         : 0;
 
     final int nextServiceKm = calculateNextServiceKm(

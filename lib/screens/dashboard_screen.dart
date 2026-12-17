@@ -82,7 +82,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       currentOdo: currentOdo,
     );
     final bool hasPendingService = schedule.hasPendingService;
-    final int lastServicedKm = schedule.lastServicedKm;
     final int nextServiceKm = schedule.nextServiceKm;
     final int kmRemaining = schedule.kmRemaining;
     final bool isOverdue = schedule.isOverdue;

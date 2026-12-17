@@ -7,6 +7,7 @@ import '../models/vehicle_info.dart';
 import '../services/api_service.dart';
 import '../services/supabase_service.dart';
 import '../utils/app_logger.dart';
+import '../utils/user_scoped_storage.dart';
 import 'profile_repository.dart';
 
 class ServiceRepository {
@@ -18,19 +19,36 @@ class ServiceRepository {
   final ApiService? apiService;
   final ProfileRepository _profileRepository;
 
+  /// ID akun yang sedang login; data lokal disimpan terpisah per akun.
+  final String? userKey;
+
   ServiceRepository({
     this.prefs,
     this.apiService,
     ProfileRepository? profileRepository,
-  }) : _profileRepository = profileRepository ?? ProfileRepository(prefs: prefs);
+    this.userKey,
+  }) : _profileRepository =
+            profileRepository ?? ProfileRepository(prefs: prefs, userKey: userKey);
 
   SupabaseClient? get _supabase => SupabaseService.client;
   String? get _currentUserId => _supabase?.auth.currentUser?.id;
   String? get _currentUserEmail => _supabase?.auth.currentUser?.email;
 
+  /// Cloud hanya dipakai jika ada sesi Supabase yang sah. Tanpa sesi, query cloud
+  /// tidak punya filter akun dan bisa mengambil/menimpa data pengguna lain.
+  bool get _hasCloudSession {
+    final email = _currentUserEmail;
+    return _supabase != null && email != null && email.isNotEmpty;
+  }
+
+  String get _historyKey => UserScopedStorage.key(storageKey, userKey);
+  String get _componentsKey => UserScopedStorage.key(componentsStorageKey, userKey);
+
   Future<SharedPreferences> _getPrefs() async {
     final p = prefs ?? await SharedPreferences.getInstance();
     await p.reload();
+    await UserScopedStorage.migrateLegacy(p, storageKey, userKey);
+    await UserScopedStorage.migrateLegacy(p, componentsStorageKey, userKey);
     return p;
   }
 
@@ -112,13 +130,10 @@ class ServiceRepository {
   // --- Helper Riwayat Servis (Single Responsibility) ---
 
   Future<List<ServiceHistory>?> _fetchHistoryFromCloud([String? userEmail]) async {
-    if (_supabase == null) return null;
+    if (!_hasCloudSession) return null;
     try {
-      var query = _supabase!.from('service_history').select();
-      final email = userEmail ?? _currentUserEmail;
-      if (email != null && email.isNotEmpty) {
-        query = query.eq('user_email', email);
-      }
+      final email = userEmail ?? _currentUserEmail!;
+      final query = _supabase!.from('service_history').select().eq('user_email', email);
       final response = await query.order('created_at', ascending: false);
       final list = (response as List)
           .map((item) => _mapCloudRowToServiceHistory(Map<String, dynamic>.from(item)))
@@ -132,9 +147,9 @@ class ServiceRepository {
   }
 
   Future<void> _upsertHistoryToCloud(ServiceHistory service, [String? userEmail]) async {
-    if (_supabase == null) return;
+    if (!_hasCloudSession) return;
     try {
-      final email = userEmail ?? _currentUserEmail ?? 'user@servisku.id';
+      final email = userEmail ?? _currentUserEmail!;
       final payload = <String, dynamic>{
         'id': service.id,
         'user_email': email,
@@ -156,7 +171,7 @@ class ServiceRepository {
   }
 
   Future<void> _updateHistoryInCloud(ServiceHistory service) async {
-    if (_supabase == null) return;
+    if (!_hasCloudSession) return;
     try {
       await _supabase!.from('service_history').update({
         'jenis_servis': service.jenisServis,
@@ -172,7 +187,7 @@ class ServiceRepository {
   }
 
   Future<void> _deleteHistoryFromCloud(String id) async {
-    if (_supabase == null) return;
+    if (!_hasCloudSession) return;
     try {
       await _supabase!.from('service_history').delete().eq('id', id);
       AppLogger.success('SERVICE_REPO', 'Riwayat servis ID $id dihapus dari cloud');
@@ -196,7 +211,7 @@ class ServiceRepository {
   }
 
   Future<List<ServiceHistory>> _fetchLocalList(SharedPreferences p) async {
-    final jsonString = p.getString(storageKey);
+    final jsonString = p.getString(_historyKey);
     if (jsonString == null || jsonString.trim().isEmpty) {
       return [];
     }
@@ -217,7 +232,7 @@ class ServiceRepository {
   Future<void> _saveList(SharedPreferences prefs, List<ServiceHistory> list) async {
     final jsonList = list.map((item) => item.toMap()).toList();
     final jsonString = json.encode(jsonList);
-    await prefs.setString(storageKey, jsonString);
+    await prefs.setString(_historyKey, jsonString);
   }
 
   // ===========================================================================
@@ -286,13 +301,10 @@ class ServiceRepository {
   // --- Helper Komponen Servis (Single Responsibility) ---
 
   Future<List<ServiceComponent>?> _fetchComponentsFromCloud([String? userEmail]) async {
-    if (_supabase == null) return null;
+    if (!_hasCloudSession) return null;
     try {
-      var query = _supabase!.from('service_components').select();
-      final email = userEmail ?? _currentUserEmail;
-      if (email != null && email.isNotEmpty) {
-        query = query.eq('user_email', email);
-      }
+      final email = userEmail ?? _currentUserEmail!;
+      final query = _supabase!.from('service_components').select().eq('user_email', email);
       final response = await query;
       if ((response as List).isNotEmpty) {
         return response.map((item) {
@@ -312,9 +324,9 @@ class ServiceRepository {
   }
 
   Future<void> _upsertComponentToCloud(ServiceComponent component, [String? userEmail]) async {
-    if (_supabase == null) return;
+    if (!_hasCloudSession) return;
     try {
-      final email = userEmail ?? _currentUserEmail ?? 'user@servisku.id';
+      final email = userEmail ?? _currentUserEmail!;
       final payload = <String, dynamic>{
         'id': component.id,
         'user_email': email,
@@ -334,7 +346,7 @@ class ServiceRepository {
   }
 
   Future<void> _updateComponentInCloud(ServiceComponent component) async {
-    if (_supabase == null) return;
+    if (!_hasCloudSession) return;
     try {
       await _supabase!.from('service_components').update({
         'nama': component.nama,
@@ -348,7 +360,7 @@ class ServiceRepository {
   }
 
   Future<void> _deleteComponentFromCloud(String id) async {
-    if (_supabase == null) return;
+    if (!_hasCloudSession) return;
     try {
       await _supabase!.from('service_components').delete().eq('id', id);
       AppLogger.success('COMPONENT_REPO', 'Komponen ID $id dihapus dari cloud');
@@ -358,7 +370,7 @@ class ServiceRepository {
   }
 
   List<ServiceComponent> _fetchLocalComponents(SharedPreferences p) {
-    final jsonString = p.getString(componentsStorageKey);
+    final jsonString = p.getString(_componentsKey);
     if (jsonString == null || jsonString.trim().isEmpty) {
       return List<ServiceComponent>.from(ServiceComponent.defaultPresets);
     }
@@ -377,14 +389,14 @@ class ServiceRepository {
     List<ServiceComponent> list,
   ) async {
     final jsonList = list.map((item) => item.toMap()).toList();
-    await p.setString(componentsStorageKey, json.encode(jsonList));
+    await p.setString(_componentsKey, json.encode(jsonList));
   }
 
   // Helper untuk reset/hapus semua data lokal
   Future<void> clearAll() async {
     final p = await _getPrefs();
-    await p.remove(storageKey);
-    await p.remove(vehicleStorageKey);
-    await p.remove(componentsStorageKey);
+    await p.remove(_historyKey);
+    await p.remove(UserScopedStorage.key(vehicleStorageKey, userKey));
+    await p.remove(_componentsKey);
   }
 }
