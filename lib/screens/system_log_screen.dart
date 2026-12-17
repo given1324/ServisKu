@@ -14,6 +14,7 @@ class SystemLogScreen extends StatefulWidget {
 
 class _SystemLogScreenState extends State<SystemLogScreen> {
   LogLevel? _selectedLevel;
+  String? _selectedCategory;
   String _searchQuery = '';
   final TextEditingController _searchController = TextEditingController();
 
@@ -67,7 +68,7 @@ class _SystemLogScreenState extends State<SystemLogScreen> {
             tooltip: 'Salin Semua Log',
             icon: const Icon(Icons.copy_rounded, size: 20),
             onPressed: () async {
-              final allLogs = AppLogger.entries
+              final allLogs = AppLogger.visibleEntries
                   .map((e) => e.toConsoleString())
                   .join('\n');
               await Clipboard.setData(ClipboardData(text: allLogs));
@@ -75,7 +76,7 @@ class _SystemLogScreenState extends State<SystemLogScreen> {
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
                     backgroundColor: accentColor,
-                    content: Text('Seluruh log berhasil disalin ke Clipboard!'),
+                    content: Text('Log akun ini berhasil disalin ke Clipboard!'),
                   ),
                 );
               }
@@ -85,10 +86,10 @@ class _SystemLogScreenState extends State<SystemLogScreen> {
             tooltip: 'Bersihkan Log',
             icon: const Icon(Icons.delete_sweep_outlined, size: 22),
             onPressed: () async {
-              await AppLogger.clear();
+              await AppLogger.clearVisible();
               if (context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Riwayat log sistem dibersihkan.')),
+                  const SnackBar(content: Text('Log akun ini dibersihkan.')),
                 );
               }
             },
@@ -97,9 +98,14 @@ class _SystemLogScreenState extends State<SystemLogScreen> {
       ),
       body: ValueListenableBuilder<List<LogEntry>>(
         valueListenable: AppLogger.logsNotifier,
-        builder: (context, logs, _) {
+        builder: (context, allLogs, _) {
+          // Hanya log milik akun yang sedang login + log sistem umum.
+          final logs = allLogs.where(AppLogger.isVisibleToActiveUser).toList();
           final filtered = logs.where((entry) {
             if (_selectedLevel != null && entry.level != _selectedLevel) {
+              return false;
+            }
+            if (_selectedCategory != null && entry.category != _selectedCategory) {
               return false;
             }
             if (_searchQuery.isNotEmpty) {
@@ -144,7 +150,7 @@ class _SystemLogScreenState extends State<SystemLogScreen> {
                   controller: _searchController,
                   style: const TextStyle(fontSize: 13),
                   decoration: InputDecoration(
-                    hintText: 'Cari tag (AUTH, GPS, SUPABASE, PROFILE) atau pesan...',
+                    hintText: 'Cari pesan atau tag...',
                     hintStyle: const TextStyle(fontSize: 12, color: Colors.grey),
                     prefixIcon: const Icon(Icons.search, size: 18, color: accentColor),
                     suffixIcon: _searchQuery.isNotEmpty
@@ -188,6 +194,32 @@ class _SystemLogScreenState extends State<SystemLogScreen> {
                     const SizedBox(width: 8),
                     _buildFilterChip('ERROR', LogLevel.error),
                   ],
+                ),
+              ),
+
+              // Filter Kategori Fitur
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                child: Row(
+                  children: [
+                    _buildCategoryChip('Semua fitur', null),
+                    for (final category in LogEntry.categories) ...[
+                      const SizedBox(width: 8),
+                      _buildCategoryChip(
+                        '$category (${logs.where((e) => e.category == category).length})',
+                        category,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 4, 16, 0),
+                child: Text(
+                  'Menampilkan log akun ini dan log sistem umum. Log akun lain di perangkat ini tidak ditampilkan.',
+                  style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
                 ),
               ),
 
@@ -257,6 +289,14 @@ class _SystemLogScreenState extends State<SystemLogScreen> {
                                           fontWeight: FontWeight.bold,
                                           fontFamily: 'monospace',
                                         ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      item.category,
+                                      style: const TextStyle(
+                                        color: Color(0xFF64748B),
+                                        fontSize: 10,
                                       ),
                                     ),
                                     const Spacer(),
@@ -343,6 +383,24 @@ class _SystemLogScreenState extends State<SystemLogScreen> {
       selectedColor: const Color(0xFF135A4B),
       backgroundColor: Colors.white,
       onSelected: (_) => setState(() => _selectedLevel = level),
+    );
+  }
+
+  Widget _buildCategoryChip(String label, String? category) {
+    final isSelected = _selectedCategory == category;
+    return ChoiceChip(
+      label: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.bold,
+          color: isSelected ? Colors.white : const Color(0xFF475569),
+        ),
+      ),
+      selected: isSelected,
+      selectedColor: const Color(0xFF2563EB),
+      backgroundColor: Colors.white,
+      onSelected: (_) => setState(() => _selectedCategory = category),
     );
   }
 }

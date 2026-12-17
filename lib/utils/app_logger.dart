@@ -19,6 +19,10 @@ class LogEntry {
   final String message;
   final String? detail;
 
+  /// ID akun yang sedang login saat log dicatat. null = log sistem umum
+  /// (startup, error global) yang boleh dilihat semua akun.
+  final String? userId;
+
   const LogEntry({
     required this.id,
     required this.timestamp,
@@ -26,7 +30,40 @@ class LogEntry {
     required this.tag,
     required this.message,
     this.detail,
+    this.userId,
   });
+
+  /// Kategori untuk filter di layar log.
+  static const List<String> categories = [
+    'Sistem',
+    'Login',
+    'GPS',
+    'Bengkel',
+    'Servis',
+    'Motor',
+    'Komponen',
+  ];
+
+  /// Mengelompokkan tag teknis ke kategori fitur yang mudah dibaca.
+  String get category {
+    switch (tag) {
+      case 'AUTH':
+        return 'Login';
+      case 'GPS':
+        return 'GPS';
+      case 'BENGKEL':
+      case 'JARAK':
+        return 'Bengkel';
+      case 'SERVICE_REPO':
+        return 'Servis';
+      case 'PROFILE_REPO':
+        return 'Motor';
+      case 'COMPONENT_REPO':
+        return 'Komponen';
+      default:
+        return 'Sistem';
+    }
+  }
 
   String get levelLabel {
     switch (level) {
@@ -78,6 +115,7 @@ class LogEntry {
       'tag': tag,
       'message': message,
       'detail': detail,
+      'userId': userId,
     };
   }
 
@@ -94,6 +132,7 @@ class LogEntry {
       tag: map['tag']?.toString() ?? 'SYSTEM',
       message: map['message']?.toString() ?? '',
       detail: map['detail']?.toString(),
+      userId: map['userId']?.toString(),
     );
   }
 }
@@ -103,9 +142,40 @@ class LogEntry {
 class AppLogger {
   AppLogger._();
 
-  static const String storageKey = 'servisku_system_logs_v1';
+  /// v2: setiap entri membawa userId. Log v1 (gabungan semua akun, bisa berisi
+  /// email & plat nomor) dibuang saat init.
+  static const String storageKey = 'servisku_system_logs_v2';
+  static const String legacyStorageKey = 'servisku_system_logs_v1';
   static const int maxLogs = 200;
   static SharedPreferences? _prefs;
+  static String? _activeUserId;
+
+  /// Akun yang sedang login. Dipanggil otomatis oleh AuthNotifier setiap kali
+  /// status login berubah; log baru akan ditandai dengan akun ini.
+  static void setActiveUser(String? userId) {
+    _activeUserId = userId;
+  }
+
+  static String? get activeUserId => _activeUserId;
+
+  /// true jika entri boleh dilihat akun yang sedang login:
+  /// log sistem umum, atau log milik akun itu sendiri.
+  static bool isVisibleToActiveUser(LogEntry entry) {
+    return entry.userId == null || entry.userId == _activeUserId;
+  }
+
+  /// Log yang tampil di layar Log Sistem untuk akun yang sedang login.
+  static List<LogEntry> get visibleEntries =>
+      logsNotifier.value.where(isVisibleToActiveUser).toList(growable: false);
+
+  /// Menyamarkan email agar tidak tersimpan utuh di log: "illya@gmail.com" -> "il***@gmail.com".
+  static String maskEmail(String email) {
+    final at = email.indexOf('@');
+    if (at <= 0) return '***';
+    final name = email.substring(0, at);
+    final visible = name.length <= 2 ? name.substring(0, 1) : name.substring(0, 2);
+    return '$visible***${email.substring(at)}';
+  }
 
   static final ValueNotifier<List<LogEntry>> logsNotifier =
       ValueNotifier<List<LogEntry>>([]);
@@ -116,6 +186,7 @@ class AppLogger {
   static Future<void> init([SharedPreferences? prefs]) async {
     try {
       _prefs = prefs ?? await SharedPreferences.getInstance();
+      await _prefs?.remove(legacyStorageKey);
       final raw = _prefs?.getString(storageKey);
       if (raw != null && raw.isNotEmpty) {
         final decoded = json.decode(raw) as List<dynamic>;
@@ -129,28 +200,29 @@ class AppLogger {
   }
 
   /// Mencatat log berlevel INFO (aktivitas normal, navigasi, request dimulai)
-  static void info(String tag, String message, {String? detail}) {
-    _record(LogLevel.info, tag, message, detail: detail);
+  static void info(String tag, String message, {String? detail, String? userId}) {
+    _record(LogLevel.info, tag, message, detail: detail, userId: userId);
   }
 
   /// Mencatat log berlevel SUCCESS (operasi CRUD, API, atau GPS berhasil)
-  static void success(String tag, String message, {String? detail}) {
-    _record(LogLevel.success, tag, message, detail: detail);
+  static void success(String tag, String message, {String? detail, String? userId}) {
+    _record(LogLevel.success, tag, message, detail: detail, userId: userId);
   }
 
   /// Mencatat log berlevel WARNING (fallback ke cache lokal, timeout ringan, validasi gagal)
-  static void warning(String tag, String message, {Object? error}) {
-    _record(LogLevel.warning, tag, message, detail: error?.toString());
+  static void warning(String tag, String message, {Object? error, String? userId}) {
+    _record(LogLevel.warning, tag, message, detail: error?.toString(), userId: userId);
   }
 
   /// Mencatat log berlevel ERROR (exception jaringan, kegagalan autentikasi, crash/error sistem)
-  static void error(String tag, String message, {Object? error, StackTrace? stackTrace}) {
+  static void error(String tag, String message,
+      {Object? error, StackTrace? stackTrace, String? userId}) {
     String? detailText = error?.toString();
     if (stackTrace != null) {
       final firstLines = stackTrace.toString().split('\n').take(3).join(' | ');
       detailText = detailText != null ? '$detailText\n$firstLines' : firstLines;
     }
-    _record(LogLevel.error, tag, message, detail: detailText);
+    _record(LogLevel.error, tag, message, detail: detailText, userId: userId);
   }
 
   static void _record(
@@ -158,6 +230,7 @@ class AppLogger {
     String tag,
     String message, {
     String? detail,
+    String? userId,
   }) {
     final now = DateTime.now();
     final entry = LogEntry(
@@ -167,6 +240,7 @@ class AppLogger {
       tag: tag.toUpperCase(),
       message: message,
       detail: detail,
+      userId: userId ?? _activeUserId,
     );
 
     // 1. Cetak ke konsol terminal secara terstruktur
@@ -187,9 +261,19 @@ class AppLogger {
     final p = _prefs;
     if (p == null) return;
     try {
-      final encoded = json.encode(list.take(100).map((e) => e.toMap()).toList());
+      final encoded = json.encode(list.take(maxLogs).map((e) => e.toMap()).toList());
       await p.setString(storageKey, encoded);
     } catch (_) {}
+  }
+
+  /// Menghapus log yang terlihat oleh akun aktif (log akun itu + log sistem umum).
+  /// Log milik akun lain di perangkat yang sama tidak ikut terhapus.
+  static Future<void> clearVisible() async {
+    final remaining = logsNotifier.value
+        .where((e) => !isVisibleToActiveUser(e))
+        .toList();
+    logsNotifier.value = remaining;
+    await _persistAsync(remaining);
   }
 
   /// Menghapus seluruh catatan log

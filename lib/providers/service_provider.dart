@@ -221,6 +221,10 @@ class AuthNotifier extends AsyncNotifier<UserModel?> {
 
   @override
   Future<UserModel?> build() async {
+    // Setiap kali status login berubah, log sistem ikut berpindah ke akun yang aktif,
+    // sehingga log satu akun tidak terlihat oleh akun lain di perangkat yang sama.
+    listenSelf((_, next) => AppLogger.setActiveUser(next.value?.id));
+
     final prefs = ref.watch(sharedPreferencesProvider) ?? await SharedPreferences.getInstance();
     
     // Pastikan akun default tersedia untuk mode demo/offline
@@ -350,12 +354,19 @@ class AuthNotifier extends AsyncNotifier<UserModel?> {
           final prefs = ref.read(sharedPreferencesProvider) ?? await SharedPreferences.getInstance();
           await prefs.setString(authStorageKey, user.toJson());
           await _syncLocalRegisteredUser(prefs, user, trimmedPassword);
-          AppLogger.success('AUTH', 'Login Supabase berhasil untuk akun: $trimmedEmail');
           state = AsyncValue.data(user);
+          AppLogger.success(
+            'AUTH',
+            'Login Supabase berhasil untuk akun ${AppLogger.maskEmail(trimmedEmail)}',
+            userId: user.id,
+          );
           return;
         }
       } on AuthException catch (e) {
-        AppLogger.warning('AUTH', 'Supabase AuthException saat login ($trimmedEmail): ${e.message} (code: ${e.code})');
+        AppLogger.warning(
+          'AUTH',
+          'Supabase menolak login (${AppLogger.maskEmail(trimmedEmail)}): ${e.message} (code: ${e.code})',
+        );
         final msgLower = e.message.toLowerCase();
         // Supabase hanya mengembalikan 'Email not confirmed' jika email & password VALID
         // namun fitur Confirm Email di dashboard Supabase masih aktif dan belum diklik.
@@ -431,6 +442,11 @@ class AuthNotifier extends AsyncNotifier<UserModel?> {
     }
 
     state = AsyncValue.data(user);
+    AppLogger.success(
+      'AUTH',
+      'Login lokal berhasil untuk akun ${AppLogger.maskEmail(trimmedEmail)}',
+      userId: user.id,
+    );
   }
 
   /// Registrasi Akun Baru (Daftarkan ke Supabase Auth & lokal)
@@ -498,6 +514,7 @@ class AuthNotifier extends AsyncNotifier<UserModel?> {
 
   /// Keluar dari akun (Sign Out dari Supabase & Sesi Lokal)
   Future<void> logout() async {
+    AppLogger.info('AUTH', 'Pengguna keluar dari akun');
     try {
       await SupabaseService.client?.auth.signOut();
     } catch (_) {}

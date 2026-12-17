@@ -88,7 +88,7 @@ class ProfileRepository {
         userId: _currentUserId,
       );
       await _supabase!.from('vehicle_info').upsert(payload);
-      AppLogger.success('PROFILE_REPO', 'Info motor (${info.namaMotor} - ${info.platNomor}) tersimpan di cloud');
+      AppLogger.success('PROFILE_REPO', 'Info motor (${info.namaMotor}) tersimpan di cloud');
     } catch (e) {
       AppLogger.warning('PROFILE_REPO', 'Gagal menyimpan info motor ke cloud', error: e);
     }
