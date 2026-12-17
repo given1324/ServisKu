@@ -27,10 +27,10 @@ void main() {
     expect(road.jarakLabel(-1.2379, 116.8529), '5.6 km');
   });
 
-  test('URL rute Google Maps memakai koordinat asli bengkel', () {
-    expect(
-      ws.getGoogleMapsDirectionUrl(-1.2379, 116.8529),
-      contains('destination=-1.2166472,116.8551501'),
-    );
+  test('URL rute memakai tujuan yang sama dengan profil bengkel', () {
+    final url = ws.getGoogleMapsDirectionUrl(-1.2379, 116.8529);
+    expect(url, contains('destination=${Uri.encodeComponent(ws.googleMapsQuery)}'));
+    expect(url, isNot(contains('destination=-1.2166472,116.8551501')));
+    expect(ws.getGoogleMapsSearchUrl(), contains(Uri.encodeComponent(ws.googleMapsQuery)));
   });
 }

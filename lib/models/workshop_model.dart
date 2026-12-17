@@ -86,7 +86,7 @@ class Workshop {
 
   /// URL resmi Google Maps untuk pencarian / navigasi
   String getGoogleMapsSearchUrl() {
-    return 'https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent('$nama $alamat')}';
+    return 'https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent(googleMapsQuery)}';
   }
 
   /// URL Google Maps untuk mencari semua bengkel motor di sekitar titik GPS pengguna
@@ -94,13 +94,17 @@ class Workshop {
     return 'https://www.google.com/maps/search/bengkel+motor/@$userLat,$userLng,15z';
   }
 
-  /// URL resmi Google Maps untuk rute penunjuk arah langsung:
-  /// - Mengunci titik awal (origin) pada koordinat GPS pengguna ($userLat,$userLng)
-  /// - Mengarahkan tujuan (destination) ke Nama & Alamat Resmi Bengkel yang terdaftar di Google Maps
+  /// Teks tujuan yang sama dengan tombol "Profil Maps" (nama + alamat), sehingga
+  /// Google Maps menuju tempat yang terdaftar, bukan titik pin tanpa nama.
+  String get googleMapsQuery => '$nama $alamat';
+
+  /// URL Google Maps untuk rute penunjuk arah:
+  /// - origin: koordinat GPS pengguna
+  /// - destination: nama & alamat bengkel (sama dengan profil), agar tujuan tampil
+  ///   sebagai tempat bernama, bukan koordinat mentah.
   String getGoogleMapsDirectionUrl(double userLat, double userLng) {
-    // Gunakan koordinat asli bengkel sebagai tujuan agar Google Maps tidak salah menebak
-    // lokasi dari teks nama/alamat (yang sering ambigu untuk bengkel kecil).
-    return 'https://www.google.com/maps/dir/?api=1&origin=$userLat,$userLng&destination=$latitude,$longitude&travelmode=two-wheeler';
+    return 'https://www.google.com/maps/dir/?api=1&origin=$userLat,$userLng'
+        '&destination=${Uri.encodeComponent(googleMapsQuery)}&travelmode=two-wheeler';
   }
 
   Map<String, dynamic> toMap() {
