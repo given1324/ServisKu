@@ -40,6 +40,8 @@ dependencies:
   http: ^1.6.0
   supabase_flutter: ^2.8.0
   crypto: ^3.0.6
+  flutter_local_notifications: 20.0.0
+  timezone: 0.10.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

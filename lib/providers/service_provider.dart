@@ -14,6 +14,7 @@ import '../repositories/profile_repository.dart';
 import '../repositories/service_repository.dart';
 import '../services/api_service.dart';
 import '../services/gps_helper.dart';
+import '../services/reminder_scheduler.dart';
 import '../services/supabase_service.dart';
 import '../utils/app_logger.dart';
 import '../utils/component_calculator.dart';
@@ -57,12 +58,29 @@ final serviceRepositoryProvider = Provider<ServiceRepository>((ref) {
   );
 });
 
+// Penjadwal notifikasi HP untuk pengingat perawatan (H-2). Di tes dapat di-override.
+final reminderSchedulerProvider = Provider<ReminderScheduler>((ref) {
+  return LocalReminderScheduler();
+});
+
 // AsyncNotifier untuk mengelola state data riwayat servis
 class ServiceHistoryNotifier extends AsyncNotifier<List<ServiceHistory>> {
   @override
   Future<List<ServiceHistory>> build() async {
     ref.watch(serviceRepositoryProvider);
-    return _fetchData();
+    final list = await _fetchData();
+    // Daftarkan ulang pengingat milik akun ini (juga membuang milik akun sebelumnya).
+    await ref.read(reminderSchedulerProvider).syncAll(list);
+    // Jika sudah masuk H-2 sampai hari H, tampilkan juga di daftar notifikasi aplikasi.
+    if (list.any((e) => e.jadwalBerikutnya != null)) {
+      await ref.read(notificationProvider.future);
+      await ref.read(notificationProvider.notifier).evaluateServiceReminders(
+            list,
+            const [],
+            onlyDateReminders: true,
+          );
+    }
+    return list;
   }
 
   Future<List<ServiceHistory>> _fetchData() async {
@@ -80,6 +98,7 @@ class ServiceHistoryNotifier extends AsyncNotifier<List<ServiceHistory>> {
   Future<void> addService(ServiceHistory service) async {
     final repository = ref.read(serviceRepositoryProvider);
     await repository.addServiceHistory(service);
+    await ref.read(reminderSchedulerProvider).schedule(service);
     
     // Update local state secara reaktif tanpa menduplikasi data
     List<ServiceHistory> updatedHistory;
@@ -105,6 +124,7 @@ class ServiceHistoryNotifier extends AsyncNotifier<List<ServiceHistory>> {
   Future<void> updateService(ServiceHistory service) async {
     final repository = ref.read(serviceRepositoryProvider);
     await repository.updateServiceHistory(service);
+    await ref.read(reminderSchedulerProvider).schedule(service);
     
     List<ServiceHistory> updatedHistory;
     if (state.hasValue) {
@@ -126,6 +146,7 @@ class ServiceHistoryNotifier extends AsyncNotifier<List<ServiceHistory>> {
   Future<void> deleteService(String id) async {
     final repository = ref.read(serviceRepositoryProvider);
     await repository.deleteServiceHistory(id);
+    await ref.read(reminderSchedulerProvider).cancel(id);
     
     if (state.hasValue) {
       final updatedList = state.value!.where((e) => e.id != id).toList();
@@ -515,6 +536,7 @@ class AuthNotifier extends AsyncNotifier<UserModel?> {
   /// Keluar dari akun (Sign Out dari Supabase & Sesi Lokal)
   Future<void> logout() async {
     AppLogger.info('AUTH', 'Pengguna keluar dari akun');
+    await ref.read(reminderSchedulerProvider).cancelAll();
     try {
       await SupabaseService.client?.auth.signOut();
     } catch (_) {}
@@ -583,6 +605,7 @@ class NotificationNotifier extends AsyncNotifier<List<ServiceNotification>> {
     List<ServiceHistory> historyList,
     List<ServiceComponent> components, {
     ServiceHistory? newlyAddedService,
+    bool onlyDateReminders = false,
   }) async {
     final perm = ref.read(notificationPermissionProvider);
     if (perm != NotificationPermissionStatus.granted) return;
@@ -591,7 +614,7 @@ class NotificationNotifier extends AsyncNotifier<List<ServiceNotification>> {
     final List<ServiceNotification> newNotifications = [];
 
     // 1. Notifikasi pencatatan servis baru
-    if (newlyAddedService != null) {
+    if (newlyAddedService != null && !onlyDateReminders) {
       final matchedComp = components.where(
         (c) => newlyAddedService.jenisServis.toLowerCase().contains(c.nama.toLowerCase()),
       );
@@ -614,8 +637,34 @@ class NotificationNotifier extends AsyncNotifier<List<ServiceNotification>> {
       );
     }
 
+    // 1b. Pengingat berdasarkan tanggal perawatan (H-2 sampai hari H)
+    final now = DateTime.now();
+    for (final item in historyList) {
+      if (!ReminderRules.isInReminderWindow(item.jadwalBerikutnya, now)) continue;
+      final dateId = 'notif-date-${item.id}-${item.jadwalBerikutnya!.toIso8601String().substring(0, 10)}';
+      final alreadyExists = currentList.any((n) => n.id == dateId) ||
+          newNotifications.any((n) => n.id == dateId);
+      if (alreadyExists) continue;
+      final today = DateTime(now.year, now.month, now.day);
+      final day = DateTime(item.jadwalBerikutnya!.year, item.jadwalBerikutnya!.month, item.jadwalBerikutnya!.day);
+      final daysLeft = day.difference(today).inDays;
+      final when = daysLeft == 0 ? 'hari ini' : '$daysLeft hari lagi';
+      newNotifications.add(
+        ServiceNotification(
+          id: dateId,
+          title: '📅 Perawatan ${item.jenisServis} $when',
+          message: ReminderRules.body(item),
+          timestamp: now,
+          isRead: false,
+          type: 'reminder',
+          componentName: item.jenisServis,
+          isUrgent: daysLeft == 0,
+        ),
+      );
+    }
+
     // 2. Evaluasi kondisi semua komponen terhadap odometer tertinggi saat ini
-    if (historyList.isNotEmpty) {
+    if (historyList.isNotEmpty && !onlyDateReminders) {
       final int currentOdo = historyList
           .map((e) => e.odometer)
           .reduce((a, b) => a > b ? a : b);

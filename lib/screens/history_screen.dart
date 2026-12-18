@@ -378,6 +378,13 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                       DateFormat('EEEE, dd MMMM yyyy').format(item.createdAt),
                       style: const TextStyle(color: Color(0xFF64748B), fontSize: 12),
                     ),
+                    if (item.jadwalBerikutnya != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        'Perawatan berikutnya: ${DateFormat('dd MMM yyyy').format(item.jadwalBerikutnya!)}',
+                        style: const TextStyle(color: Color(0xFF135A4B), fontSize: 11, fontWeight: FontWeight.w600),
+                      ),
+                    ],
                   ],
                 ),
               ),
