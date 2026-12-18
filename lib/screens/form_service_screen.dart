@@ -22,7 +22,6 @@ class _FormServisScreenState extends ConsumerState<FormServisScreen> {
   final _catatanController = TextEditingController();
   
   late DateTime _selectedDate;
-  DateTime? _jadwalBerikutnya;
   String _status = 'Belum Selesai';
   bool _isLoading = false;
 
@@ -30,7 +29,6 @@ class _FormServisScreenState extends ConsumerState<FormServisScreen> {
   void initState() {
     super.initState();
     _selectedDate = widget.existingService?.createdAt ?? DateTime.now();
-    _jadwalBerikutnya = widget.existingService?.jadwalBerikutnya;
     
     if (widget.existingService != null) {
       _jenisServisController.text = widget.existingService!.jenisServis;
@@ -68,23 +66,6 @@ class _FormServisScreenState extends ConsumerState<FormServisScreen> {
     }
   }
 
-  Future<void> _selectJadwalBerikutnya(BuildContext context) async {
-    final today = DateTime.now();
-    final firstDate = DateTime(today.year, today.month, today.day);
-    var initial = _jadwalBerikutnya ?? firstDate.add(const Duration(days: 30));
-    if (initial.isBefore(firstDate)) initial = firstDate;
-    final DateTime? picked = await showDatePicker(
-      context: context,
-      initialDate: initial,
-      firstDate: firstDate,
-      lastDate: DateTime(2101),
-      helpText: 'Tanggal perawatan berikutnya',
-    );
-    if (picked != null) {
-      setState(() => _jadwalBerikutnya = picked);
-    }
-  }
-
   Future<void> _submitData() async {
     if (!_formKey.currentState!.validate()) {
       return;
@@ -106,7 +87,6 @@ class _FormServisScreenState extends ConsumerState<FormServisScreen> {
         completedAt: isCompletingNow ? DateTime.now() : widget.existingService?.completedAt,
         status: _status,
         catatan: _catatanController.text.trim().isEmpty ? null : _catatanController.text.trim(),
-        jadwalBerikutnya: _jadwalBerikutnya,
       );
 
       if (widget.existingService == null) {
@@ -397,67 +377,6 @@ class _FormServisScreenState extends ConsumerState<FormServisScreen> {
               ),
               const SizedBox(height: 16),
               
-              // Tanggal perawatan berikutnya (opsional) -> pengingat H-2
-              const Text.rich(
-                TextSpan(
-                  text: 'Tanggal perawatan berikutnya ',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.grey),
-                  children: [
-                    TextSpan(
-                      text: '(opsional)',
-                      style: TextStyle(fontWeight: FontWeight.normal),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 8),
-              InkWell(
-                key: const Key('jadwalBerikutnyaField'),
-                onTap: () => _selectJadwalBerikutnya(context),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                  decoration: BoxDecoration(
-                    border: Border.all(color: Colors.grey.shade200),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        _jadwalBerikutnya == null
-                            ? 'Belum diatur'
-                            : DateFormat('dd/MM/yyyy').format(_jadwalBerikutnya!),
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: _jadwalBerikutnya == null ? Colors.grey.shade500 : const Color(0xFF333333),
-                        ),
-                      ),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (_jadwalBerikutnya != null)
-                            InkWell(
-                              key: const Key('hapusJadwalBerikutnya'),
-                              onTap: () => setState(() => _jadwalBerikutnya = null),
-                              child: const Padding(
-                                padding: EdgeInsets.only(right: 12),
-                                child: Icon(Icons.close, size: 18, color: Colors.grey),
-                              ),
-                            ),
-                          const Icon(Icons.event_available, size: 18, color: Colors.black),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 6),
-              const Text(
-                'Pengingat muncul di HP 2 hari sebelum tanggal ini (pukul 08.00).',
-                style: TextStyle(fontSize: 11, color: Colors.grey),
-              ),
-              const SizedBox(height: 16),
-
               // Status Dropdown (Kept to satisfy requirement to keep previous features)
               const Text('Status Servis', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.grey)),
               const SizedBox(height: 8),
@@ -485,6 +404,11 @@ class _FormServisScreenState extends ConsumerState<FormServisScreen> {
                     });
                   }
                 },
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Jika Belum Selesai, pengingat muncul di HP 2 hari sebelum tanggal servis.',
+                style: TextStyle(fontSize: 11, color: Colors.grey),
               ),
               const SizedBox(height: 32),
               

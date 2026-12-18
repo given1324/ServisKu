@@ -2,7 +2,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:serviceku/models/service_history.dart';
 import 'package:serviceku/providers/service_provider.dart';
-import 'package:serviceku/repositories/service_repository.dart';
 import 'package:serviceku/services/reminder_scheduler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -22,14 +21,13 @@ class _RecordingScheduler implements ReminderScheduler {
   Future<void> cancelAll() async => cancelAllCount++;
 }
 
-ServiceHistory _servis(String id, {DateTime? jadwal}) => ServiceHistory(
+ServiceHistory _servis(String id, {DateTime? tanggal, String status = 'Belum Selesai'}) => ServiceHistory(
       id: id,
       jenisServis: 'Ganti Oli',
       odometer: 2500,
       totalBiaya: 65000,
-      status: 'Selesai',
-      createdAt: DateTime(2026, 12, 1),
-      jadwalBerikutnya: jadwal,
+      status: status,
+      createdAt: tanggal ?? DateTime(2026, 12, 1),
     );
 
 void main() {
@@ -84,45 +82,10 @@ void main() {
     });
   });
 
-  group('Model ServiceHistory', () {
-    test('tanggal perawatan berikutnya ikut tersimpan dan dipulihkan', () {
-      final item = _servis('a', jadwal: DateTime(2026, 12, 25));
-      expect(ServiceHistory.fromMap(item.toMap()).jadwalBerikutnya, DateTime(2026, 12, 25));
-    });
-
-    test('data lama tanpa tanggal tetap terbaca', () {
-      final map = _servis('a').toMap();
-      expect(map.containsKey('jadwalBerikutnya'), isFalse);
-      expect(ServiceHistory.fromMap(map).jadwalBerikutnya, isNull);
-    });
-
-    test('copyWith mempertahankan, mengganti, dan menghapus tanggal', () {
-      final item = _servis('a', jadwal: DateTime(2026, 12, 25));
-      expect(item.copyWith(status: 'Selesai').jadwalBerikutnya, DateTime(2026, 12, 25));
-      expect(item.copyWith(jadwalBerikutnya: DateTime(2027)).jadwalBerikutnya, DateTime(2027));
-      expect(item.copyWith(clearJadwalBerikutnya: true).jadwalBerikutnya, isNull);
-    });
-  });
-
-  group('Kolom Supabase jadwal_berikutnya', () {
-    test('tanggal dikirim sebagai yyyy-MM-dd, kosong sebagai null', () {
-      expect(ServiceRepository.toCloudDate(DateTime(2027, 1, 5)), '2027-01-05');
-      expect(ServiceRepository.toCloudDate(null), isNull);
-    });
-
-    test('baris cloud dibaca kembali menjadi tanggal', () {
-      final item = ServiceRepository.mapCloudRowToHistory({
-        'id': 'c1',
-        'jenis_servis': 'Ganti Oli',
-        'jadwal_berikutnya': '2027-01-05',
-      });
-      expect(item.jadwalBerikutnya, DateTime(2027, 1, 5));
-    });
-
-    test('baris cloud tanpa tanggal tetap terbaca', () {
-      final item = ServiceRepository.mapCloudRowToHistory(
-          {'id': 'c2', 'jenis_servis': 'Ganti Oli', 'jadwal_berikutnya': null});
-      expect(item.jadwalBerikutnya, isNull);
+  group('Pemicu pengingat', () {
+    test('hanya servis yang belum selesai', () {
+      expect(_servis('a').needsDateReminder, isTrue);
+      expect(_servis('a', status: 'Selesai').needsDateReminder, isFalse);
     });
   });
 
@@ -143,12 +106,12 @@ void main() {
     test('tambah, ubah, dan hapus servis menjadwalkan / membatalkan pengingat', () async {
       final (c, fake) = await setup();
       final notifier = c.read(serviceHistoryProvider.notifier);
-      final item = _servis('s1', jadwal: DateTime.now().add(const Duration(days: 30)));
+      final item = _servis('s1', tanggal: DateTime.now().add(const Duration(days: 30)));
 
       await notifier.addService(item);
       expect(fake.scheduled, ['s1']);
 
-      await notifier.updateService(item.copyWith(clearJadwalBerikutnya: true));
+      await notifier.updateService(item.copyWith(status: 'Selesai'));
       expect(fake.scheduled, ['s1', 's1']);
 
       await notifier.deleteService('s1');
@@ -166,7 +129,7 @@ void main() {
     test('masuk H-2 memunculkan notifikasi di daftar aplikasi, tanpa duplikat', () async {
       final (c, _) = await setup();
       final soon = DateTime.now().add(const Duration(days: 2));
-      await c.read(serviceHistoryProvider.notifier).addService(_servis('s2', jadwal: soon));
+      await c.read(serviceHistoryProvider.notifier).addService(_servis('s2', tanggal: soon));
 
       var notifs = await c.read(notificationProvider.future);
       expect(notifs.where((n) => n.id.startsWith('notif-date-s2')).length, 1);
@@ -186,7 +149,15 @@ void main() {
     test('tanggal masih jauh tidak memunculkan notifikasi di aplikasi', () async {
       final (c, _) = await setup();
       final far = DateTime.now().add(const Duration(days: 30));
-      await c.read(serviceHistoryProvider.notifier).addService(_servis('s3', jadwal: far));
+      await c.read(serviceHistoryProvider.notifier).addService(_servis('s3', tanggal: far));
+      final notifs = await c.read(notificationProvider.future);
+      expect(notifs.where((n) => n.id.startsWith('notif-date-')), isEmpty);
+      c.dispose();
+    });
+    test('servis selesai tidak memunculkan pengingat tanggal', () async {
+      final (c, _) = await setup();
+      await c.read(serviceHistoryProvider.notifier).addService(
+          _servis('s4', tanggal: DateTime.now().add(const Duration(days: 1)), status: 'Selesai'));
       final notifs = await c.read(notificationProvider.future);
       expect(notifs.where((n) => n.id.startsWith('notif-date-')), isEmpty);
       c.dispose();

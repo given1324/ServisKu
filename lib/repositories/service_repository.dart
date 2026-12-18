@@ -136,7 +136,7 @@ class ServiceRepository {
       final query = _supabase!.from('service_history').select().eq('user_email', email);
       final response = await query.order('created_at', ascending: false);
       final list = (response as List)
-          .map((item) => mapCloudRowToHistory(Map<String, dynamic>.from(item)))
+          .map((item) => _mapCloudRowToServiceHistory(Map<String, dynamic>.from(item)))
           .toList();
       AppLogger.success('SERVICE_REPO', 'Berhasil memuat ${list.length} riwayat servis dari Supabase cloud');
       return list;
@@ -159,7 +159,6 @@ class ServiceRepository {
         'status': service.status,
         'catatan': service.catatan,
         'created_at': service.createdAt.toIso8601String(),
-        'jadwal_berikutnya': toCloudDate(service.jadwalBerikutnya),
       };
       if (_currentUserId != null) {
         payload['user_id'] = _currentUserId!;
@@ -181,8 +180,6 @@ class ServiceRepository {
         'status': service.status,
         'catatan': service.catatan,
         'created_at': service.createdAt.toIso8601String(),
-        // null tetap dikirim agar tanggal yang dihapus ikut terhapus di cloud.
-        'jadwal_berikutnya': toCloudDate(service.jadwalBerikutnya),
       }).eq('id', service.id);
       AppLogger.success('SERVICE_REPO', 'Riwayat servis ID ${service.id} diperbarui (status: ${service.status})');
     } catch (e) {
@@ -200,11 +197,7 @@ class ServiceRepository {
     }
   }
 
-  /// Format kolom bertipe `date` di Supabase (yyyy-MM-dd), atau null.
-  static String? toCloudDate(DateTime? date) =>
-      date?.toIso8601String().substring(0, 10);
-
-  static ServiceHistory mapCloudRowToHistory(Map<String, dynamic> item) {
+  ServiceHistory _mapCloudRowToServiceHistory(Map<String, dynamic> item) {
     return ServiceHistory(
       id: item['id']?.toString() ?? '',
       jenisServis: item['jenis_servis']?.toString() ?? '',
@@ -215,7 +208,6 @@ class ServiceRepository {
       createdAt: item['created_at'] != null
           ? DateTime.tryParse(item['created_at'].toString()) ?? DateTime.now()
           : DateTime.now(),
-      jadwalBerikutnya: DateTime.tryParse(item['jadwal_berikutnya']?.toString() ?? ''),
     );
   }
 

@@ -10,11 +10,7 @@ class ServiceHistory {
   final String status;
   final String? catatan;
 
-  /// Tanggal perawatan berikutnya yang diisi pengguna (opsional).
-  /// Pengingat dikirim [reminderDaysBefore] hari sebelum tanggal ini.
-  /// Di Supabase tersimpan pada kolom `service_history.jadwal_berikutnya`.
-  final DateTime? jadwalBerikutnya;
-
+  /// Pengingat dikirim sekian hari sebelum tanggal servis yang belum selesai.
   static const int reminderDaysBefore = 2;
 
   ServiceHistory({
@@ -26,8 +22,10 @@ class ServiceHistory {
     this.completedAt,
     required this.status,
     this.catatan,
-    this.jadwalBerikutnya,
   });
+
+  /// Catatan yang belum selesai dianggap jadwal perawatan pada tanggal [createdAt].
+  bool get needsDateReminder => status != 'Selesai';
 
   ServiceHistory copyWith({
     String? id,
@@ -38,8 +36,6 @@ class ServiceHistory {
     DateTime? completedAt,
     String? status,
     String? catatan,
-    DateTime? jadwalBerikutnya,
-    bool clearJadwalBerikutnya = false,
   }) {
     return ServiceHistory(
       id: id ?? this.id,
@@ -50,7 +46,6 @@ class ServiceHistory {
       completedAt: completedAt ?? this.completedAt,
       status: status ?? this.status,
       catatan: catatan ?? this.catatan,
-      jadwalBerikutnya: clearJadwalBerikutnya ? null : (jadwalBerikutnya ?? this.jadwalBerikutnya),
     );
   }
 
@@ -64,7 +59,6 @@ class ServiceHistory {
       'completedAt': completedAt?.toIso8601String(),
       'status': status,
       if (catatan != null) 'catatan': catatan,
-      if (jadwalBerikutnya != null) 'jadwalBerikutnya': jadwalBerikutnya!.toIso8601String(),
     };
   }
 
@@ -119,7 +113,6 @@ class ServiceHistory {
           : null,
       status: map['status'] as String? ?? 'Selesai',
       catatan: map['catatan'] as String?,
-      jadwalBerikutnya: DateTime.tryParse(map['jadwalBerikutnya']?.toString() ?? ''),
     );
   }
 

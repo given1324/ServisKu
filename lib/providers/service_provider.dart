@@ -72,7 +72,7 @@ class ServiceHistoryNotifier extends AsyncNotifier<List<ServiceHistory>> {
     // Daftarkan ulang pengingat milik akun ini (juga membuang milik akun sebelumnya).
     await ref.read(reminderSchedulerProvider).syncAll(list);
     // Jika sudah masuk H-2 sampai hari H, tampilkan juga di daftar notifikasi aplikasi.
-    if (list.any((e) => e.jadwalBerikutnya != null)) {
+    if (list.any((e) => e.needsDateReminder)) {
       await ref.read(notificationProvider.future);
       await ref.read(notificationProvider.notifier).evaluateServiceReminders(
             list,
@@ -637,16 +637,17 @@ class NotificationNotifier extends AsyncNotifier<List<ServiceNotification>> {
       );
     }
 
-    // 1b. Pengingat berdasarkan tanggal perawatan (H-2 sampai hari H)
+    // 1b. Pengingat tanggal untuk servis yang belum selesai (H-2 sampai hari H)
     final now = DateTime.now();
     for (final item in historyList) {
-      if (!ReminderRules.isInReminderWindow(item.jadwalBerikutnya, now)) continue;
-      final dateId = 'notif-date-${item.id}-${item.jadwalBerikutnya!.toIso8601String().substring(0, 10)}';
+      if (!item.needsDateReminder) continue;
+      if (!ReminderRules.isInReminderWindow(item.createdAt, now)) continue;
+      final dateId = 'notif-date-${item.id}-${item.createdAt.toIso8601String().substring(0, 10)}';
       final alreadyExists = currentList.any((n) => n.id == dateId) ||
           newNotifications.any((n) => n.id == dateId);
       if (alreadyExists) continue;
       final today = DateTime(now.year, now.month, now.day);
-      final day = DateTime(item.jadwalBerikutnya!.year, item.jadwalBerikutnya!.month, item.jadwalBerikutnya!.day);
+      final day = DateTime(item.createdAt.year, item.createdAt.month, item.createdAt.day);
       final daysLeft = day.difference(today).inDays;
       final when = daysLeft == 0 ? 'hari ini' : '$daysLeft hari lagi';
       newNotifications.add(

@@ -8,7 +8,7 @@ import '../utils/app_logger.dart';
 /// Penjadwal notifikasi HP untuk pengingat perawatan berdasarkan tanggal.
 abstract class ReminderScheduler {
   /// Mendaftarkan (atau mengganti) pengingat untuk satu catatan servis.
-  /// Jika catatan tidak punya tanggal berikutnya, pengingat lama dibatalkan.
+  /// Jika catatan sudah selesai, pengingat lama dibatalkan.
   Future<void> schedule(ServiceHistory service);
 
   Future<void> cancel(String serviceId);
@@ -39,7 +39,7 @@ class ReminderRules {
   /// (tidak ada tanggal, atau tanggal perawatan sudah lewat).
   ///
   /// Jika momen H-2 sudah terlewat tetapi perawatan belum lewat (misalnya
-  /// tanggal diisi untuk lusa), notifikasi dikirim 1 menit setelah disimpan,
+  /// tanggal diisi untuk lusa), notifikasi langsung ditampilkan saat disimpan,
   /// kecuali [allowImmediate] false (dipakai saat sinkronisasi ulang agar
   /// pengingat yang sudah lewat tidak muncul lagi setiap aplikasi dibuka).
   static DateTime? fireAt(DateTime? jadwal, DateTime now, {bool allowImmediate = true}) {
@@ -63,7 +63,7 @@ class ReminderRules {
   }
 
   static String body(ServiceHistory service) {
-    final tanggal = DateFormat('dd MMMM yyyy').format(service.jadwalBerikutnya!);
+    final tanggal = DateFormat('dd MMMM yyyy').format(service.createdAt);
     return 'Jadwal perawatan ${service.jenisServis} pada $tanggal. '
         'Siapkan motor dan jadwalkan ke bengkel.';
   }
@@ -99,6 +99,7 @@ class LocalReminderScheduler implements ReminderScheduler {
         ),
       );
       _initialized = true;
+      AppLogger.info('PENGINGAT', 'Layanan notifikasi siap');
       return true;
     } catch (e) {
       // Tidak ada platform plugin (misalnya saat flutter test).
@@ -116,19 +117,49 @@ class LocalReminderScheduler implements ReminderScheduler {
     if (!await _ensureInit()) return;
     final id = ReminderRules.notificationId(service.id);
     try {
-      await _plugin.cancel(id: id);
+      // Saat sinkronisasi ulang jangan cancel: itu juga menghapus notifikasi yang
+      // sudah tampil atau yang masih menunggu dikirim.
+      if (userInitiated) await _plugin.cancel(id: id);
+      final jadwal = service.needsDateReminder ? service.createdAt : null;
       final fireAt = ReminderRules.fireAt(
-        service.jadwalBerikutnya,
+        jadwal,
         DateTime.now(),
         allowImmediate: userInitiated,
       );
-      if (fireAt == null) return;
+      if (fireAt == null) {
+        if (userInitiated) {
+          AppLogger.info(
+            'PENGINGAT',
+            jadwal == null
+                ? '"${service.jenisServis}" berstatus Selesai, tidak ada pengingat tanggal'
+                : '"${service.jenisServis}": tanggal ${DateFormat('dd MMM yyyy').format(jadwal)} sudah lewat',
+          );
+        }
+        return;
+      }
 
       // Izin notifikasi hanya diminta saat pengguna sendiri mengisi tanggal.
       if (userInitiated) {
-        await _plugin
+        final granted = await _plugin
             .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
             ?.requestNotificationsPermission();
+        AppLogger.info('PENGINGAT', 'Izin notifikasi HP: ${granted == false ? 'DITOLAK' : 'diizinkan'}');
+      }
+
+      final title = '🔧 Waktunya perawatan ${service.jenisServis}';
+      const details = NotificationDetails(android: _channel);
+
+      // Momen H-2 sudah lewat: tampilkan sekarang, tanpa lewat alarm (alarm
+      // tidak presisi bisa tertunda lama).
+      if (!ReminderRules.reminderMoment(service.createdAt).isAfter(DateTime.now())) {
+        await _plugin.show(
+          id: id,
+          title: title,
+          body: ReminderRules.body(service),
+          notificationDetails: details,
+        );
+        AppLogger.success('PENGINGAT', 'Pengingat "${service.jenisServis}" ditampilkan sekarang');
+        return;
       }
 
       // Waktu absolut (UTC) dihitung dari selisih sekarang, sehingga tidak
@@ -139,9 +170,9 @@ class LocalReminderScheduler implements ReminderScheduler {
       await _plugin.zonedSchedule(
         id: id,
         scheduledDate: when,
-        notificationDetails: const NotificationDetails(android: _channel),
+        notificationDetails: details,
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-        title: '🔧 Waktunya perawatan ${service.jenisServis}',
+        title: title,
         body: ReminderRules.body(service),
       );
       AppLogger.success(
@@ -167,12 +198,19 @@ class LocalReminderScheduler implements ReminderScheduler {
   Future<void> syncAll(List<ServiceHistory> services) async {
     if (!await _ensureInit()) return;
     try {
-      await _plugin.cancelAll();
+      // Buang hanya jadwal tertunda yang tidak lagi dimiliki akun ini.
+      final wanted = {
+        for (final s in services)
+          if (s.needsDateReminder) ReminderRules.notificationId(s.id),
+      };
+      for (final pending in await _plugin.pendingNotificationRequests()) {
+        if (!wanted.contains(pending.id)) await _plugin.cancel(id: pending.id);
+      }
     } catch (e) {
       AppLogger.warning('PENGINGAT', 'Gagal membersihkan pengingat lama', error: e);
     }
     for (final service in services) {
-      if (service.jadwalBerikutnya != null) {
+      if (service.needsDateReminder) {
         await _schedule(service, userInitiated: false);
       }
     }
